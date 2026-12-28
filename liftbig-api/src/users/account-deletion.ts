@@ -5,11 +5,14 @@ import { User } from '../auth/user.entity';
 import { BugReport } from '../bug-reports/bug-report.entity';
 import { BugReportStorageService } from '../bug-reports/storage/bug-report-storage.service';
 import { EmailCode } from '../email-codes/email-code.entity';
+import { FeatureFlag } from '../feature-flags/feature-flag.entity';
 import { ConsentEvent } from '../policies/consent-event.entity';
 import { PolicyAcceptance } from '../policies/policy-acceptance.entity';
 import { RepMaxEntry } from '../lifts/entities/rep-max-entry.entity';
 import { UserBestLift } from '../lifts/entities/user-best-lift.entity';
 import { ProgramEnrollment } from '../programs/entities/program-enrollment.entity';
+import { SetMedia } from '../set-media/set-media.entity';
+import { VisionSubject } from '../set-media/vision-subject.entity';
 import { WorkoutExercise } from '../workouts/entities/workout-exercise.entity';
 import { WorkoutSet } from '../workouts/entities/workout-set.entity';
 import { Workout } from '../workouts/entities/workout.entity';
@@ -53,8 +56,11 @@ export async function removeAccount(
 }
 
 // Lift records, own workouts (self-made, assigned or from a program) with
-// their cards and sets, enrollments, email codes, sessions, terms acceptance
-// and consent records, and invites sent by or to the user. Children go before parents, so no cascade is relied on.
+// their cards, sets and set videos, the subject id Vision knows the user by,
+// enrollments, email codes, sessions, terms acceptance, consent records and
+// feature flag rows, and invites sent by or to the user. Children go before
+// parents, so no cascade is relied on. The clips at Vision are not deleted
+// here (L1c).
 async function deleteOwnData(
   manager: EntityManager,
   user: Pick<User, 'id' | 'email'>,
@@ -95,6 +101,19 @@ async function deleteOwnData(
     .from(WorkoutExercise, 'card')
     .where(`card.workoutId IN ${ownWorkouts}`)
     .getQuery();
+  const ownSets = manager
+    .createQueryBuilder()
+    .subQuery()
+    .select('set.id')
+    .from(WorkoutSet, 'set')
+    .where(`set.workoutExerciseId IN ${ownCards}`)
+    .getQuery();
+  await manager
+    .createQueryBuilder()
+    .delete()
+    .from(SetMedia)
+    .where(`"setId" IN ${ownSets}`, { userId })
+    .execute();
   await manager
     .createQueryBuilder()
     .delete()
@@ -114,6 +133,8 @@ async function deleteOwnData(
   await manager.delete(AuthSession, { userId });
   await manager.delete(PolicyAcceptance, { userId });
   await manager.delete(ConsentEvent, { userId });
+  await manager.delete(FeatureFlag, { userId });
+  await manager.delete(VisionSubject, { userId });
   await manager.delete(Invite, { coachId: userId });
   await manager.delete(Invite, { clientEmail: user.email });
 }
