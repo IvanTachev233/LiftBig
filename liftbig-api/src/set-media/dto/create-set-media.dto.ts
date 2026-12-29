@@ -12,13 +12,13 @@ import {
 } from 'class-validator';
 
 // notes/spec.md § Tier 3 Vision pilot › Recording and upload
-const MAX_DURATION_MS = 60_000;
+export const MAX_DURATION_MS = 60_000;
 // video.sizeBytes in contracts/vision-v1.yaml: 200 MiB
-const MAX_SIZE_BYTES = 209_715_200;
-const CONTENT_TYPES = ['video/mp4', 'video/quicktime'] as const;
+export const MAX_SIZE_BYTES = 209_715_200;
+export const CONTENT_TYPES = ['video/mp4', 'video/quicktime'] as const;
 
 // Narrower than ISO 8601, which allows forms that Date can't read
-const DATE_TIME_WITH_ZONE =
+export const DATE_TIME_WITH_ZONE =
   /^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
 export class CreateSetMediaDto {

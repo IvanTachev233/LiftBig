@@ -170,6 +170,18 @@ resource "google_storage_bucket_iam_member" "media_public" {
   member = "allUsers"
 }
 
+# Users' set videos, private (ADR 0040). In Belgium, where the privacy policy
+# says they are, not with the other buckets in London.
+module "video_bucket" {
+  source = "../../modules/video-bucket"
+
+  project_id           = local.project_id
+  name                 = "liftbig-user-uploads-prod"
+  location             = "EUROPE-WEST1"
+  api_runtime_sa_email = module.service.runtime_sa_email
+  api_runtime_sa_name  = module.service.runtime_sa_name
+}
+
 # --- Monitoring -------------------------------------------------------------
 
 variable "alert_email" {

@@ -25,6 +25,10 @@ import {
 } from '../policies/dto/agreement.dto';
 import { PoliciesService } from '../policies/policies.service';
 import { ConsentPurpose } from '../policies/policy-versions';
+import {
+  RemovedVideo,
+  VideoDeletionService,
+} from '../videos/video-deletion.service';
 import { removeAccount } from './account-deletion';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
@@ -38,6 +42,7 @@ export class UsersService {
     private readonly policies: PoliciesService,
     private readonly bugReportStorage: BugReportStorageService,
     private readonly featureFlags: FeatureFlagsService,
+    private readonly videoDeletion: VideoDeletionService,
   ) {}
 
   /**
@@ -120,19 +125,22 @@ export class UsersService {
   }
 
   /**
-   * Deletes the account when the password matches (see removeAccount for
-   * what goes). Wrong passwords count towards the Change password lock and
+   * Deletes the account when the password matches (its set videos, and see
+   * removeAccount for the rest). Wrong passwords count towards the Change password lock and
    * are blocked by it (403, then 429).
    */
   async deleteAccount(userId: string, password: string): Promise<void> {
+    let removedVideos: RemovedVideo[] = [];
     const outcome = await this.users.manager.transaction(async (manager) => {
       const check = await checkPassword(manager, userId, password);
       if ('row' in check) {
+        removedVideos = await this.videoDeletion.remove(manager, { userId });
         await removeAccount(manager, check.row, this.bugReportStorage);
       }
       return check;
     });
     throwOnFailedCheck(outcome, 'Password is incorrect');
+    await this.videoDeletion.deleteFiles(removedVideos);
   }
 
   /**

@@ -42,6 +42,7 @@ import {
   programNamesOf,
   programSlotsOf,
   refreshTotal,
+  removedSetIdsOf,
   saveCardsInPlace,
   setIdsOf,
   SetView,
@@ -53,6 +54,10 @@ import {
   LiftRecordsService,
   RecordedExercise,
 } from '../lifts/lift-records.service';
+import {
+  RemovedVideo,
+  VideoDeletionService,
+} from '../videos/video-deletion.service';
 import { addDays, todayUtc, wallClockDateOf } from '../common/calendar-date';
 
 // A plan-locked workout may still be moved to today when it is PLANNED and
@@ -88,6 +93,7 @@ export class WorkoutsService {
     @InjectRepository(Exercise)
     private exerciseRepo: Repository<Exercise>,
     private readonly lifts: LiftRecordsService,
+    private readonly videoDeletion: VideoDeletionService,
   ) {}
 
   async findAllExercises(user: AuthUser): Promise<Exercise[]> {
@@ -213,7 +219,7 @@ export class WorkoutsService {
   // Self-made: every field, cards saved in place by id. Assigned or from a
   // program: status only, or a body of only `date` that moves a PLANNED one
   // to today. Completing the last workout of a program completes its
-  // enrollment.
+  // enrollment. A set left out is deleted with its video.
   async update(
     id: string,
     updateWorkoutDto: UpdateWorkoutDto,
@@ -226,6 +232,7 @@ export class WorkoutsService {
     );
     if (date !== undefined) patch.date = new Date(date);
 
+    let removedVideos: RemovedVideo[] = [];
     await this.workoutRepo.manager.transaction(async (manager) => {
       const workout = await lockWorkout(manager, { id, userId: user.id });
       if (!workout) {
@@ -260,6 +267,10 @@ export class WorkoutsService {
           ownerIdForVisibility(user),
         );
         recorded = await this.lifts.recordedExercises(manager, { id });
+        removedVideos = await this.videoDeletion.removeOfSets(
+          manager,
+          removedSetIdsOf(existing, cards),
+        );
         await saveCardsInPlace(manager, id, existing, cards, 'self');
       }
       if (patch.status !== undefined) {
@@ -279,11 +290,15 @@ export class WorkoutsService {
         await completeEnrollmentIfDone(manager, workout.programEnrollmentId);
       }
     });
+    await this.videoDeletion.deleteFiles(removedVideos);
 
     return this.findOne(id, user);
   }
 
+  // The user's own deletion, so the videos of its sets go too. A set that goes
+  // in another way (an abandoned program, the coach) leaves its video.
   async remove(id: string, user: AuthUser): Promise<void> {
+    let removedVideos: RemovedVideo[] = [];
     await this.workoutRepo.manager.transaction(async (manager) => {
       const workout = await lockWorkout(manager, { id, userId: user.id });
       if (!workout) {
@@ -297,9 +312,15 @@ export class WorkoutsService {
         );
       }
       const recorded = await this.lifts.recordedExercises(manager, { id });
+      const cards = await loadCards(manager, id);
+      removedVideos = await this.videoDeletion.removeOfSets(
+        manager,
+        cards.flatMap((card) => card.sets.map((set) => set.id)),
+      );
       await manager.delete(Workout, { id });
       await this.lifts.recomputeAfterDelete(manager, recorded);
     });
+    await this.videoDeletion.deleteFiles(removedVideos);
   }
 
   // Appends a set to a card of any own workout. A client id already on this
