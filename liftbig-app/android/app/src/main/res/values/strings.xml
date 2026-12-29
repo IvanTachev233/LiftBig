@@ -4,4 +4,11 @@
     <string name="title_activity_main">LiftBig</string>
     <string name="package_name">com.liftbig.app</string>
     <string name="custom_url_scheme">com.liftbig.app</string>
+    <!-- The camera screen for a set (RecordSetActivity) -->
+    <string name="record_set_title">Film a set</string>
+    <string name="record_set_hint">Up to %1$d seconds. Tap to start.</string>
+    <string name="record_set_recording">Recording. Tap to stop.</string>
+    <string name="record_set_start">Start recording</string>
+    <string name="record_set_stop">Stop recording</string>
+    <string name="record_set_close">Close without filming</string>
 </resources>

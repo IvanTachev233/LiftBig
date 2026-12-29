@@ -9,6 +9,9 @@ import { AuthService } from './auth.service';
 import { fakeToken } from './auth.testing';
 import { AgreementsService } from './agreements.service';
 import { AGREED } from './agreements.testing';
+import { FeatureFlagsService } from './feature-flags.service';
+import { OUTBOX_PLATFORM } from './outbox.service';
+import { FakeOutboxPlatform } from './outbox.testing';
 import { Profile, ProfileService } from './profile.service';
 import { RestTimeService } from './rest-time';
 import { WeightUnitService } from './weight-unit.service';
@@ -28,7 +31,11 @@ describe('ProfileService', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: OUTBOX_PLATFORM, useValue: new FakeOutboxPlatform() },
+      ],
     });
     service = TestBed.inject(ProfileService);
     units = TestBed.inject(WeightUnitService);
@@ -54,6 +61,24 @@ describe('ProfileService', () => {
       auth.setSession(fakeToken('CLIENT', { id: 'u2' }));
       http.expectOne(url).flush(pending);
       expect(TestBed.inject(AgreementsService).status()).toBeNull();
+    });
+  });
+
+  describe('feature flags', () => {
+    it("applies the signed-in user's flags", () => {
+      TestBed.inject(AuthService).setSession(fakeToken('CLIENT', { id: 'u1' }));
+      service.getMe().subscribe();
+      http.expectOne(url).flush({ ...profile, flags: { vision: true } });
+      expect(TestBed.inject(FeatureFlagsService).vision()).toBeTrue();
+    });
+
+    it('ignores the flags of a user who has since been replaced', () => {
+      const auth = TestBed.inject(AuthService);
+      auth.setSession(fakeToken('CLIENT', { id: 'u1' }));
+      service.getMe().subscribe();
+      auth.setSession(fakeToken('CLIENT', { id: 'u2' }));
+      http.expectOne(url).flush({ ...profile, flags: { vision: true } });
+      expect(TestBed.inject(FeatureFlagsService).vision()).toBeFalse();
     });
   });
 

@@ -188,6 +188,15 @@ ion-item.set-item .set-row {
   width: 100%;
 }
 
+// A set row is low, so its Remove button takes nearly the full height
+ion-item.set-item + ion-item-options .swipe-delete {
+  padding-block: 3px;
+
+  .swipe-delete-inner {
+    gap: 2px;
+  }
+}
+
 .set-order {
   font-size: 17px;
   font-weight: 600;
@@ -208,6 +217,11 @@ ion-item.set-item .set-row {
   white-space: nowrap;
   line-height: 1.2;
   color: var(--text-2);
+
+  // The record button leaves too little room for one line on narrow phones
+  &.wraps {
+    white-space: normal;
+  }
 }
 
 .set-grid ion-input.set-input {
@@ -288,6 +302,41 @@ ion-item.set-item .set-row {
   margin: -2px 8px 6px 46px;
   font-size: 12px;
   color: var(--text-2);
+}
+
+// Films the set; sits at the end of the target column
+.film-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+  width: 32px;
+  height: 40px;
+  margin-inline: auto -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-2);
+  font-size: 20px;
+  cursor: pointer;
+
+  // Takes taps in a 44px wide area without taking that room from the target
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0 -4px 0 -8px;
+  }
+
+  &.filmed {
+    color: var(--accent-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -2px;
+  }
 }
 
 /* The tick: 44×40, outlined while unlogged, filled green when made */

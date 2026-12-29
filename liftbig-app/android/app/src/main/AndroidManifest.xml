@@ -24,6 +24,15 @@
 
         </activity>
 
+        <!-- Films a set (LB-R05). It handles rotation itself, so turning the phone never restarts the camera -->
+        <activity
+            android:name=".RecordSetActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:exported="false"
+            android:label="@string/record_set_title"
+            android:screenOrientation="fullSensor"
+            android:theme="@style/AppTheme.RecordSet" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -48,4 +57,12 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Filming a set; asked for when the user first films one. Not required, so phones without
+         a camera or microphone still get the app on Play -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 </manifest>

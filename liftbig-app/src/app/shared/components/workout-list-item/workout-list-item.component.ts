@@ -2,6 +2,7 @@ import { Component, EventEmitter, Input, Output, TemplateRef, ViewChild, inject 
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { IonicModule } from '@ionic/angular';
+import { SetClipsService, theirVideos } from '../../../core/set-clips.service';
 import { Workout, isPlanLocked, workoutSource } from '../../../core/workout.service';
 import { WeightUnitService } from '../../../core/weight-unit.service';
 import { ConfirmSheetService } from '../../ui/confirm-sheet.component';
@@ -11,8 +12,8 @@ import { SwipeDeleteRowComponent } from '../../ui/swipe-delete-row.component';
 import { needsDeleteConfirm, prWarning, workoutStatusLabel } from '../../ui/workout-status';
 
 // A History row: date block, name with PR/Coach/Program tags, status and volume;
-// swipe to delete an own workout (confirmed when completed or logged; the
-// page deletes it behind an undo toast)
+// swipe to delete an own workout (confirmed when completed, logged or filmed;
+// the page deletes it behind an undo toast)
 @Component({
   selector: 'app-workout-list-item',
   templateUrl: './workout-list-item.component.html',
@@ -36,6 +37,7 @@ export class WorkoutListItemComponent {
 
   readonly units = inject(WeightUnitService);
   private confirmSheet = inject(ConfirmSheetService);
+  private clips = inject(SetClipsService);
 
   @ViewChild('row') row!: TemplateRef<unknown>;
 
@@ -64,12 +66,14 @@ export class WorkoutListItemComponent {
 
   async requestDelete() {
     if (this.confirming || this.isLocked) return;
-    if (needsDeleteConfirm(this.workout)) {
+    const logged = needsDeleteConfirm(this.workout);
+    const videos = this.clips.countForWorkout(this.workout.id);
+    if (logged || videos) {
       this.confirming = true;
       const confirmed = await this.confirmSheet
         .confirm({
           title: 'Delete this workout?',
-          message: 'Its sets will be removed from your history and lift records.',
+          message: this.deleteMessage(logged, videos),
           confirmLabel: 'Delete workout',
           summary: this.row,
           summaryContext: this.workout,
@@ -79,5 +83,11 @@ export class WorkoutListItemComponent {
       if (!confirmed) return;
     }
     this.deleteRequested.emit(this.workout);
+  }
+
+  private deleteMessage(logged: boolean, videos: number): string {
+    if (!logged) return `Its sets and ${theirVideos(videos)} will be deleted.`;
+    const message = 'Its sets will be removed from your history and lift records';
+    return videos ? `${message}, and ${theirVideos(videos)} will be deleted.` : `${message}.`;
   }
 }

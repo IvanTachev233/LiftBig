@@ -4,6 +4,7 @@ import { IonicModule, ViewWillEnter } from '@ionic/angular';
 import { Router, RouterModule } from '@angular/router';
 import { WorkoutService, Workout } from '../../core/workout.service';
 import { BestLift, LiftService } from '../../core/lift.service';
+import { SetClipsService } from '../../core/set-clips.service';
 import { WeightUnitService } from '../../core/weight-unit.service';
 import { WorkoutListItemComponent } from '../../shared/components/workout-list-item/workout-list-item.component';
 import { StatTile, StatTilesComponent } from '../../shared/ui/stat-tiles.component';
@@ -33,6 +34,7 @@ export class StatsPage implements ViewWillEnter {
   private liftService = inject(LiftService);
   private router = inject(Router);
   private undoToast = inject(UndoToastService);
+  private clips = inject(SetClipsService);
   readonly units = inject(WeightUnitService);
 
   /** The device clock; specs replace it */
@@ -54,6 +56,8 @@ export class StatsPage implements ViewWillEnter {
     if (this.router.parseUrl(this.router.url).queryParams['view'] === 'lifts') {
       this.view = 'lifts';
     }
+    // So that deleting a workout knows about its videos
+    void this.clips.start();
     this.workoutService.getAllWorkouts().subscribe((workouts) => {
       this.today = this.now();
       this.workouts = historyWorkouts(workouts, this.today);
@@ -121,6 +125,7 @@ export class StatsPage implements ViewWillEnter {
       done: () => {
         this.workouts = this.workouts?.filter((w) => w.id !== workout.id) ?? null;
         this.setHidden(workout.id, false);
+        void this.clips.keepSets(workout.id, []);
       },
       failed: "Couldn't delete the workout",
     });

@@ -11,7 +11,9 @@ import { AuthService, User } from '../../core/auth.service';
 import { fakeToken } from '../../core/auth.testing';
 import { OUTBOX_PLATFORM, OutboxService } from '../../core/outbox.service';
 import { FakeOutboxPlatform } from '../../core/outbox.testing';
+import { FeatureFlagsService } from '../../core/feature-flags.service';
 import { ReadCacheService } from '../../core/read-cache.service';
+import { SetClipsService } from '../../core/set-clips.service';
 import { WorkoutCopyService } from '../../core/workout-copy.service';
 import { RestTimeService } from '../../core/rest-time';
 import { THEME_KEY } from '../../core/theme.service';
@@ -573,6 +575,17 @@ describe('ProfilePage', () => {
       expect(forgetCopies).toHaveBeenCalledOnceWith('u1');
       expect(forgetAnswers).toHaveBeenCalledOnceWith('u1');
       expect(TestBed.inject(AuthService).isAuthenticated()).toBe(false);
+    });
+
+    it("forgets the deleted user's set videos and feature flags on this phone", async () => {
+      TestBed.inject(AuthService).setSession(fakeToken('CLIENT', { id: 'u1' }));
+      spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+      const forgetClips = spyOn(TestBed.inject(SetClipsService), 'forget').and.resolveTo();
+      const forgetFlags = spyOn(TestBed.inject(FeatureFlagsService), 'forget').and.resolveTo();
+      sheet.open.and.resolveTo({ data: true, role: 'confirm' });
+      await component.openDeleteAccount();
+      expect(forgetClips).toHaveBeenCalledOnceWith('u1');
+      expect(forgetFlags).toHaveBeenCalledOnceWith('u1');
     });
 
     it('keeps the session when the sheet is closed', async () => {
