@@ -106,6 +106,32 @@ describe('Tab shells', () => {
   });
 });
 
+describe('Gallery route', () => {
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideRouter(stubbed(routes))],
+    });
+  });
+
+  afterEach(() => localStorage.clear());
+
+  async function open(role: 'COACH' | 'CLIENT') {
+    TestBed.inject(AuthService).setSession(fakeToken(role, { id: 'u1' }));
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/gallery');
+    await harness.fixture.whenStable();
+    return TestBed.inject(Router).url;
+  }
+
+  it('opens for any athlete, without the vision flag too', async () => {
+    expect(await open('CLIENT')).toBe('/gallery');
+  });
+
+  it('takes a coach to their clients', async () => {
+    expect(await open('COACH')).toBe('/coach/clients');
+  });
+});
+
 describe('Check your email route', () => {
   const route = () => flatten(routes).find((r) => r.path === 'verify-email')!.route;
 

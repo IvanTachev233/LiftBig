@@ -9,6 +9,8 @@ import { CLIP_LIMITS, SetClipsService } from './set-clips.service';
 import { SET_RECORDER } from './set-recorder';
 import { FakeSetRecorder, recording } from './set-recorder.testing';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 describe('SetClipsService', () => {
   let platform: FakeOutboxPlatform;
   let recorder: FakeSetRecorder;
@@ -46,6 +48,7 @@ describe('SetClipsService', () => {
     expect(await clips.film(set1)).toEqual({ status: 'linked' });
     const clip = {
       ...set1,
+      videoId: jasmine.stringMatching(UUID) as never,
       file: 'clip-1.mp4',
       durationMs: 20_000,
       sizeBytes: 40 * 1024 * 1024,
@@ -58,6 +61,56 @@ describe('SetClipsService', () => {
 
     expect((await launch()).forSet('s1')).toEqual(clip);
     expect(recorder.files).toEqual(new Set(['clip-1.mp4']));
+  });
+
+  it('keeps what the set was when it was filmed: exercise, weight in kg and reps', async () => {
+    const clips = await launch();
+    await clips.film({ ...set1, exerciseName: 'Back Squat', weight: 0, reps: 5 });
+    const filmed = { exerciseName: 'Back Squat', weight: 0, reps: 5 };
+    expect(clips.forSet('s1')).toEqual(jasmine.objectContaining(filmed));
+    expect((await launch()).forSet('s1')).toEqual(jasmine.objectContaining(filmed));
+  });
+
+  it('gives every clip a video id of its own, also a second one of the same set', async () => {
+    const clips = await launch();
+    const ids = new Set<string | undefined>();
+    for (const [target, file] of [[set1, 'a.mp4'], [set1, 'b.mp4'], [set2, 'c.mp4']] as const) {
+      await film(clips, target, file);
+      ids.add(clips.forSet(target.setId)?.videoId);
+    }
+    expect(ids.size).toBe(3);
+    ids.forEach((id) => expect(id).toMatch(UUID));
+  });
+
+  describe('a new video id', () => {
+    it('is stored with the clip, also with one from an older version that has none', async () => {
+      const { file, durationMs, sizeBytes, recordedAt } = recording();
+      platform.data.set('set-clips.u1', JSON.stringify([{ ...set1, file, durationMs, sizeBytes, recordedAt }]));
+      recorder.files.add(file);
+      const clips = await launch();
+      expect(clips.forSet('s1')?.videoId).toBeUndefined();
+
+      const first = await clips.newVideoId('s1', file);
+      expect(first).toMatch(UUID);
+      expect(clips.forSet('s1')?.videoId).toBe(first!);
+      expect((await launch()).forSet('s1')?.videoId).toBe(first!);
+
+      const second = await TestBed.inject(SetClipsService).newVideoId('s1', file);
+      expect(second).toMatch(UUID);
+      expect(second).not.toBe(first);
+      expect(recorder.files).toEqual(new Set([file]));
+    });
+
+    it("is not given when it can't be stored, or to another clip", async () => {
+      const clips = await launch();
+      await clips.film(set1);
+      const { videoId } = clips.forSet('s1')!;
+      expect(videoId).toMatch(UUID);
+      expect(await clips.newVideoId('s1', 'earlier.mp4')).toBeNull();
+      platform.storage.set = () => Promise.reject(new Error('disk full'));
+      expect(await clips.newVideoId('s1', 'clip-1.mp4')).toBeNull();
+      expect(clips.forSet('s1')?.videoId).toBe(videoId);
+    });
   });
 
   it("doesn't open the camera when permission is denied, and says why", async () => {
@@ -206,6 +259,16 @@ describe('SetClipsService', () => {
     expect((await launch()).forSet('s2')).toBeUndefined();
   });
 
+  it('removes the clips of the sets the user removed, and of no other set that is missing', async () => {
+    const clips = await launch();
+    await film(clips, set1, 'a.mp4');
+    await film(clips, set2, 'b.mp4');
+    await clips.removeSets(['s1', 's7']);
+    expect(recorder.files).toEqual(new Set(['b.mp4']));
+    expect((await launch()).forSet('s1')).toBeUndefined();
+    expect(TestBed.inject(SetClipsService).forSet('s2')).toBeDefined();
+  });
+
   it("counts the signed-in user's videos of a workout", async () => {
     const clips = await launch();
     expect(clips.countForWorkout('w1')).toBe(0);
@@ -257,6 +320,13 @@ describe('SetClipsService', () => {
     expect(await clips.rulesAccepted()).toBeTrue();
     expect(await (await launch('u1')).rulesAccepted()).toBeTrue();
     expect(await (await launch('u2')).rulesAccepted()).toBeFalse();
+  });
+
+  it('shows the filming rules again to a user who accepted an earlier wording', async () => {
+    for (const accepted of ['2026-12-29.2', '2026-12-29.2+analysis', '2026-12-29.3', '2026-12-29.3+analysis']) {
+      platform.data.set('filming-rules.u1', accepted);
+      expect(await (await launch()).rulesAccepted()).toBeFalse();
+    }
   });
 
   it('shows the filming rules again once analysis is switched on for the user', async () => {

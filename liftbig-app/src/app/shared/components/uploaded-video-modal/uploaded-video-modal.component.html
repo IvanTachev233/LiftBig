@@ -1,0 +1,52 @@
+<ion-header>
+  <ion-toolbar>
+    <ion-buttons slot="start">
+      <ion-button aria-label="Close" (click)="close()">
+        <ion-icon slot="icon-only" name="chevron-back" aria-hidden="true"></ion-icon>
+      </ion-button>
+    </ion-buttons>
+    <h1 class="title">{{ text.title }}</h1>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content [scrollY]="false">
+  <div class="layout">
+    @if (message(); as message) {
+      <div class="problem">
+        <p role="alert">{{ message }}</p>
+        @if (state() !== 'gone') {
+          <ion-button class="btn-secondary" (click)="tryAgain()">Try again</ion-button>
+        }
+      </div>
+    }
+    <div class="picture" [class.away]="message()">
+      @if (link(); as url) {
+        <app-video-player
+          [class.away]="state() !== 'playing'"
+          [url]="url"
+          [label]="text.full"
+          (failed)="onFailed($event)"
+        />
+      }
+      @if (state() === 'loading') {
+        <ion-spinner role="progressbar" aria-label="Loading video"></ion-spinner>
+      }
+    </div>
+    <!-- Nothing to add for a video that only has its time, which is the title -->
+    @if (longTitle || text.figures || text.date) {
+      <div class="details">
+        @if (longTitle) {
+          <span class="name">{{ text.title }}</span>
+        }
+        <span class="figures">
+          @if (text.figures) {
+            <span class="num">{{ text.figures }}</span>
+          }
+          @if (text.date) {
+            <span>{{ text.date }}</span>
+          }
+        </span>
+      </div>
+    }
+  </div>
+</ion-content>

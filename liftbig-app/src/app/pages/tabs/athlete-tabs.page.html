@@ -1,7 +1,7 @@
 <ion-tabs (ionTabsWillChange)="onTabChange()">
   <!-- In the tab bar's slot, before it, so it sits right above it -->
   <app-resume-bar slot="bottom"></app-resume-bar>
-  <ion-tab-bar slot="bottom">
+  <ion-tab-bar slot="bottom" [style.--tab-label-size]="labelSize">
     <ion-tab-button tab="today">
       <ion-icon name="calendar-outline" aria-hidden="true"></ion-icon>
       <ion-label>Today</ion-label>
@@ -13,6 +13,10 @@
     <ion-tab-button tab="history">
       <ion-icon name="time-outline" aria-hidden="true"></ion-icon>
       <ion-label>History</ion-label>
+    </ion-tab-button>
+    <ion-tab-button tab="gallery">
+      <ion-icon name="videocam-outline" aria-hidden="true"></ion-icon>
+      <ion-label>Gallery</ion-label>
     </ion-tab-button>
     <ion-tab-button tab="profile">
       <ion-icon name="person-outline" aria-hidden="true"></ion-icon>

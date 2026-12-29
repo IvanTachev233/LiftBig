@@ -2,6 +2,7 @@ import { inject } from '@angular/core';
 import { AuthService } from './auth.service';
 import { OutboxService } from './outbox.service';
 import { ReadCacheService } from './read-cache.service';
+import { SetUploadsService } from './set-uploads.service';
 import { WorkoutCopyService } from './workout-copy.service';
 
 /**
@@ -15,15 +16,20 @@ export const STARTUP_TIMEOUT_MS = 5000;
 /**
  * Restores the session before routing, so guards see it on a cold start;
  * then loads what an earlier run left waiting, so the logger opens its
- * device copies, and the outbox starts sending it; and the answers kept for
- * screens that open without a connection. Never rejects and resolves within
- * STARTUP_TIMEOUT_MS: a failed restore leaves the user signed out, a failed
+ * device copies, and the outbox starts sending it; the answers kept for
+ * screens that open without a connection; and the videos that are being
+ * uploaded. Never rejects and resolves within STARTUP_TIMEOUT_MS: a failed restore leaves the user signed out, a failed
  * start leaves that service empty, and work still running carries on after
  * routing.
  */
 export function startUp(): Promise<void> {
   const auth = inject(AuthService);
-  const services = [inject(OutboxService), inject(WorkoutCopyService), inject(ReadCacheService)];
+  const services = [
+    inject(OutboxService),
+    inject(WorkoutCopyService),
+    inject(ReadCacheService),
+    inject(SetUploadsService),
+  ];
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<void>((resolve) => (timer = setTimeout(resolve, STARTUP_TIMEOUT_MS)));
   const byDeadline = (...steps: (() => Promise<unknown>)[]) =>

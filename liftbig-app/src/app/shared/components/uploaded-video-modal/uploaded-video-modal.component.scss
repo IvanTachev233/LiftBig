@@ -1,0 +1,79 @@
+.title {
+  display: -webkit-box;
+  margin: 0;
+  // As wide as the Close button on the other side, so the title is centred
+  padding-inline-end: 48px;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.layout {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.picture {
+  display: grid;
+  flex: 1 1 0;
+  place-items: center;
+  min-height: 180px;
+  overflow: hidden;
+  background: #000;
+}
+
+app-video-player {
+  width: 100%;
+  // The row's height, not the video's own
+  min-height: 0;
+}
+
+.away {
+  display: none;
+}
+
+.problem {
+  flex: 1;
+  padding: 24px var(--gutter);
+  font-size: 15px;
+  line-height: 1.45;
+
+  p {
+    margin: 0 0 16px;
+  }
+}
+
+.details {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 45%;
+  padding: 14px var(--gutter) calc(20px + var(--ion-safe-area-bottom, 0px));
+  overflow-y: auto;
+}
+
+.name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.num {
+  font-size: 17px;
+  color: var(--text);
+}

@@ -11,4 +11,7 @@
     <string name="record_set_start">Start recording</string>
     <string name="record_set_stop">Stop recording</string>
     <string name="record_set_close">Close without filming</string>
+    <!-- The notification while a set's video is uploaded (VideoUploadJob) -->
+    <string name="video_upload_channel">Video uploads</string>
+    <string name="video_upload_text">Uploading</string>
 </resources>

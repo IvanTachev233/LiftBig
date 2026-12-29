@@ -56,6 +56,7 @@ import { OutboxEntry, OutboxResult, OutboxService } from '../../core/outbox.serv
 import { WorkoutCopyService } from '../../core/workout-copy.service';
 import { ReadCacheService } from '../../core/read-cache.service';
 import { SetClipsService, theirVideos } from '../../core/set-clips.service';
+import { SetUploadsService, UploadStatus } from '../../core/set-uploads.service';
 import { isAnalysedLift } from '../../shared/analysed-lift';
 import { predictPb, PbLift } from '../../shared/pb-predict';
 import { ExerciseHistoryModalComponent } from '../../shared/components/exercise-history-modal/exercise-history-modal.component';
@@ -185,7 +186,11 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
   private cache = inject(ReadCacheService);
   private flags = inject(FeatureFlagsService);
   private clips = inject(SetClipsService);
+  private uploads = inject(SetUploadsService);
   private filmSets = inject(FilmSetService);
+  // Sets the user removed here: their videos go with the next save, and with a later one if that fails.
+  // A set that is missing for another reason, e.g. removed on another device, keeps its video
+  private removedSets = new Set<string>();
 
   // Rest countdown, started when a set is logged
   readonly rest = new RestTimer();
@@ -282,7 +287,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
             catchError((error: unknown) => {
               const copy = this.copies.get(id);
               if (copy) return of(this.toLoggerWorkout(copy));
-              if (error instanceof HttpErrorResponse && error.status === 404) this.gone(id, error);
+              if (error instanceof HttpErrorResponse && error.status === 404) this.gone(id);
               return EMPTY;
             }),
           );
@@ -530,6 +535,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
       currentWorkout.cards.filter((c) => !members.includes(c)),
     );
 
+    members.forEach((card) => this.noteRemoved(card.sets));
     this.saveCards();
   }
 
@@ -665,6 +671,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     const card = removable();
     if (!card) return;
     card.sets.splice(card.sets.indexOf(set), 1);
+    this.noteRemoved([set]);
     this.saveCards();
   }
 
@@ -691,6 +698,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
       currentWorkout.cards.filter((c) => c !== card),
     );
 
+    this.noteRemoved(card.sets);
     this.saveCards();
   }
 
@@ -709,6 +717,38 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
   private isAnalysed(card: LoggerCard): boolean {
     const exercise = this.exercisesList.find((e) => e.id === card.exerciseId);
     return this.flags.vision() && (!exercise || isAnalysedLift(exercise));
+  }
+
+  /** The set's video on its way to LiftBig, if the user wanted that */
+  uploadOf(set: LoggerSet): UploadStatus | undefined {
+    return this.uploads.forSet(set.id);
+  }
+
+  /** What the row says, and a screen reader announces when it changes */
+  uploadLabel(status: UploadStatus): string {
+    switch (status.state) {
+      case 'uploading':
+        return `Video · Uploading${status.waiting ? ': waits for a connection' : ''}`;
+      case 'uploaded':
+        return 'Video · Uploaded';
+      case 'failed':
+        return `Video · Upload failed: ${status.reason}`;
+    }
+  }
+
+  /** Kept apart from the label, so that a screen reader doesn't announce every percent */
+  uploadProgress(status: UploadStatus): string {
+    if (status.state !== 'uploading' || status.percent === undefined) return '';
+    return status.waiting ? ` (${status.percent}%)` : ` ${status.percent}%. It goes on if you close LiftBig.`;
+  }
+
+  /** Moves the focus to the set's video button first: Retry goes, and the focus would be lost with it */
+  retryUpload(set: LoggerSet, event: Event) {
+    const buttons = (event.currentTarget as HTMLElement).closest('ion-content')?.querySelectorAll<HTMLElement>('.film-btn');
+    Array.from(buttons ?? [])
+      .find((button) => button.dataset['set'] === set.id)
+      ?.focus({ preventScroll: true });
+    void this.uploads.retry(set.id);
   }
 
   hasClip(set?: LoggerSet): boolean {
@@ -736,15 +776,21 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     const set = existing ?? this.addTypedSet(card, null);
     if (!set) return;
     const workoutId = this.workoutSubject.value?.id;
-    if (workoutId) void this.filmSets.open({ setId: set.id, workoutId, setNumber, analysed: () => this.isAnalysed(card) });
+    if (!workoutId) return;
+    void this.filmSets.open({
+      setId: set.id,
+      workoutId,
+      setNumber,
+      exerciseName: card.exerciseName,
+      // What was lifted, or else the plan
+      weight: this.units.toKg(set.actualWeight) ?? set.weight ?? undefined,
+      reps: this.toNumber(set.actualReps, true) ?? set.reps,
+      analysed: () => this.isAnalysed(card),
+    });
   }
 
-  /** Deletes videos on this phone of sets the workout no longer has */
-  private dropClips() {
-    const workoutId = this.workoutSubject.value?.id;
-    if (!workoutId) return;
-    const kept = this.cards.reduce<string[]>((ids, card) => [...ids, ...card.sets.map((set) => set.id)], []);
-    void this.clips.keepSets(workoutId, kept);
+  private noteRemoved(sets: LoggerSet[]) {
+    sets.forEach((set) => this.removedSets.add(set.id));
   }
 
   madeState(set: LoggerSet) {
@@ -1008,7 +1054,13 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     if (!currentWorkout || !currentWorkout.id || currentWorkout.assigned) return;
     const body: UpdateWorkoutRequest = { exercises: this.cardsBody(currentWorkout.cards) };
     this.send(currentWorkout, 'PATCH', `/workouts/${currentWorkout.id}`, body);
-    this.dropClips();
+    void this.deleteRemovedVideos();
+  }
+
+  /** Each set only once: one that comes back, e.g. after a refused save, can be filmed again */
+  private async deleteRemovedVideos() {
+    const ids = [...this.removedSets];
+    if (ids.length && (await this.clips.removeSets(ids))) ids.forEach((id) => this.removedSets.delete(id));
   }
 
   /**
@@ -1226,11 +1278,12 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     this.pbAnsweredAt = Math.max(this.pbAnsweredAt, sentAt);
   }
 
-  /** Deleted on the server, e.g. a planned session of an abandoned program */
-  private gone(id: string, error: HttpErrorResponse) {
+  /**
+   * Deleted on the server, e.g. a planned session of an abandoned program. Its
+   * videos stay on the phone, since the user didn't delete them here.
+   */
+  private gone(id: string) {
     this.cache.forgetWorkout(id);
-    // Videos can't be fetched again, so only the API's own 404 deletes them, not a gateway's
-    if (error.error?.statusCode === 404) void this.clips.keepSets(id, []);
     void this.showToast('This workout no longer exists');
     this.router.navigate([this.dashboardUrl()]);
   }
