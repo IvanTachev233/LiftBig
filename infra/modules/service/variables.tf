@@ -56,3 +56,15 @@ variable "memory" {
   type        = string
   default     = "512Mi"
 }
+
+variable "concurrency" {
+  description = "Requests one instance handles at the same time."
+  type        = number
+  default     = 80
+}
+
+variable "request_timeout_seconds" {
+  description = "How long one request may take, in seconds."
+  type        = number
+  default     = 300
+}
