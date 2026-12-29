@@ -35,7 +35,7 @@ module "service" {
   name                    = local.service
   runtime_sa_id           = "liftbig-api-runtime"
   runtime_sa_display_name = "liftbig-api runtime"
-  secrets                 = ["DATABASE_URL", "JWT_SECRET"]
+  secrets                 = ["DATABASE_URL", "JWT_SECRET", "VISION_API_KEY"]
   max_instances           = 2
   domain                  = "staging-api.liftbig.co"
 }
