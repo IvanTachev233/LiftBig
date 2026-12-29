@@ -304,6 +304,45 @@ ion-item.set-item + ion-item-options .swipe-delete {
   color: var(--text-2);
 }
 
+// The set's video on its way to LiftBig, with Retry when it failed
+.set-upload {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -2px 8px 6px 46px;
+
+  // Only its live region is there, waiting for a first text
+  &.empty {
+    margin-block: 0;
+  }
+}
+
+.set-upload-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.set-upload-retry {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--accent-text);
+  font: 600 14px var(--font-ui);
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -2px;
+  }
+}
+
 // Films the set; sits at the end of the target column
 .film-btn {
   display: flex;
