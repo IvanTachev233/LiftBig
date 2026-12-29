@@ -38,13 +38,25 @@ describe('FilmingRulesSheetComponent', () => {
 
   it('says that videos are only on this phone', () => {
     expect(fixture.nativeElement.textContent).toContain('Videos stay on this phone');
+    expect(fixture.nativeElement.textContent).not.toContain('for now');
   });
 
-  it('says which lifts are analysed only to a user who has the analysis', () => {
+  it('says to a user who can upload that a video leaves the phone only when they upload it', () => {
+    expect(fixture.nativeElement.textContent).not.toContain('unless you upload it');
+    vision.set(true);
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent.replace(/\s+/g, ' ');
+    expect(text).toContain('A video stays on this phone unless you upload it');
+    expect(text).toContain('Once it is uploaded, it is removed from this phone');
+  });
+
+  it("says that videos aren't analysed yet, and which lifts will be, only to a user who can upload", () => {
     expect(fixture.nativeElement.textContent).not.toContain('analysed');
     vision.set(true);
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain("you'll be able to have barbell squats analysed");
+    const text = fixture.nativeElement.textContent.replace(/\s+/g, ' ');
+    expect(text).toContain("Videos aren't analysed yet");
+    expect(text).toContain("you'll be able to have barbell squats analysed");
   });
 
   it('confirms with its button and cancels with the ✕', () => {

@@ -3,6 +3,7 @@ import { AuthService } from './auth.service';
 import { OutboxService } from './outbox.service';
 import { ReadCacheService } from './read-cache.service';
 import { STARTUP_TIMEOUT_MS, startUp } from './startup';
+import { SetUploadsService } from './set-uploads.service';
 import { WorkoutCopyService } from './workout-copy.service';
 
 describe('startUp', () => {
@@ -10,6 +11,7 @@ describe('startUp', () => {
   let outboxStart: jasmine.Spy;
   let copiesStart: jasmine.Spy;
   let cacheStart: jasmine.Spy;
+  let uploadsStart: jasmine.Spy;
 
   const never = () => new Promise<void>(() => undefined);
 
@@ -29,12 +31,14 @@ describe('startUp', () => {
     outboxStart = jasmine.createSpy('outbox.start').and.resolveTo();
     copiesStart = jasmine.createSpy('copies.start').and.resolveTo();
     cacheStart = jasmine.createSpy('cache.start').and.resolveTo();
+    uploadsStart = jasmine.createSpy('uploads.start').and.resolveTo();
     TestBed.configureTestingModule({
       providers: [
         { provide: AuthService, useValue: { restore } },
         { provide: OutboxService, useValue: { start: outboxStart } },
         { provide: WorkoutCopyService, useValue: { start: copiesStart } },
         { provide: ReadCacheService, useValue: { start: cacheStart } },
+        { provide: SetUploadsService, useValue: { start: uploadsStart } },
       ],
     });
   });
@@ -46,6 +50,13 @@ describe('startUp', () => {
     expect(restore).toHaveBeenCalledBefore(outboxStart);
     expect(copiesStart).toHaveBeenCalled();
     expect(cacheStart).toHaveBeenCalled();
+  }));
+
+  it('goes on with the videos that are being uploaded, without opening a workout', fakeAsync(() => {
+    run();
+    flushMicrotasks();
+    expect(restore).toHaveBeenCalledBefore(uploadsStart);
+    expect(uploadsStart).toHaveBeenCalledTimes(1);
   }));
 
   it('still resolves, signed out, and starts the services when restoring the session fails', fakeAsync(() => {

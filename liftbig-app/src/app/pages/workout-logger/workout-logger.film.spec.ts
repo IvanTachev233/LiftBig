@@ -565,10 +565,10 @@ describe('WorkoutLoggerPage, filming a set', () => {
       await new Promise((resolve) => setTimeout(resolve));
     }
 
-    it('deletes it when the API says the workout is gone', async () => {
+    it('keeps it when the workout is gone, since the user did not delete it', async () => {
       await reopenGone({ statusCode: 404, message: 'Workout not found' });
-      expect(clip('sq-s1')).toBeUndefined();
-      expect(recorder.files.size).toBe(0);
+      expect(clip('sq-s1')).toBeDefined();
+      expect(recorder.files.size).toBe(1);
     });
 
     it("keeps it when the 404 isn't the API's, e.g. a gateway's page", async () => {

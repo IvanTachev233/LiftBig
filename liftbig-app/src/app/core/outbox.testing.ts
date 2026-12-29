@@ -6,13 +6,17 @@ import { environment } from '../../environments/environment';
 import { newClientId } from './client-id';
 import { OutboxEntry, OutboxPlatform, OutboxResult, OutboxState, OutboxWrite } from './outbox.service';
 
+function listen<T>(listeners: Set<T>, listener: T): PluginListenerHandle {
+  listeners.add(listener);
+  return { remove: async () => void listeners.delete(listener) };
+}
+
 /** In-memory Preferences, network status and resume events */
 export class FakeOutboxPlatform implements OutboxPlatform {
   data = new Map<string, string>();
   connected = true;
-  networkListener?: (connected: boolean) => void;
-  resumeListener?: () => void;
-  private handle: PluginListenerHandle = { remove: () => Promise.resolve() };
+  private networkListeners = new Set<(connected: boolean) => void>();
+  private resumeListeners = new Set<() => void>();
 
   storage: OutboxPlatform['storage'] = {
     get: async ({ key }) => ({ value: this.data.get(key) ?? null }),
@@ -26,18 +30,21 @@ export class FakeOutboxPlatform implements OutboxPlatform {
   };
 
   isConnected = async () => this.connected;
-  onNetworkChange = async (listener: (connected: boolean) => void) => {
-    this.networkListener = listener;
-    return this.handle;
-  };
-  onResume = async (listener: () => void) => {
-    this.resumeListener = listener;
-    return this.handle;
-  };
+  onNetworkChange = async (listener: (connected: boolean) => void) => listen(this.networkListeners, listener);
+  onResume = async (listener: () => void) => listen(this.resumeListeners, listener);
 
-  setConnected(connected: boolean) {
+  /** On a phone each listener runs in a task of its own, so `between` can let one finish before the next */
+  setConnected(connected: boolean, between: () => void = () => undefined) {
     this.connected = connected;
-    this.networkListener?.(connected);
+    this.networkListeners.forEach((listener) => {
+      listener(connected);
+      between();
+    });
+  }
+
+  /** The app comes back to the screen */
+  resume() {
+    this.resumeListeners.forEach((listener) => listener());
   }
 }
 

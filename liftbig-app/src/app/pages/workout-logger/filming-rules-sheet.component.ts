@@ -6,8 +6,7 @@ import { BottomSheetComponent } from '../../shared/ui/bottom-sheet.component';
 
 /**
  * The filming rules, shown before the first recording and again when the user
- * gets the analysis; they follow § 6 of the
- * Terms of Use. A change of wording needs a new RULES_VERSION
+ * can upload videos; they follow § 6 of the Terms of Use. A change of wording needs a new RULES_VERSION
  * (set-clips.service.ts). Confirms when accepted.
  */
 @Component({
@@ -24,12 +23,17 @@ import { BottomSheetComponent } from '../../shared/ui/bottom-sheet.component';
         <li>Don't film anyone under 18.</li>
         <li>Follow your gym's rules on filming, and never film in changing rooms or other private areas.</li>
       </ul>
-      <p class="filming-note">Videos stay on this phone for now. Uninstalling LiftBig deletes them.</p>
       @if (analysis()) {
         <p class="filming-note">
-          You can film any exercise. Once videos can be uploaded, you'll be able to have {{ lifts }} analysed, if the
-          video is in 1080p.
+          A video stays on this phone unless you upload it. Once it is uploaded, it is removed from this phone.
+          Uninstalling LiftBig deletes the videos on the phone.
         </p>
+        <p class="filming-note">
+          You can film and upload any exercise. Videos aren't analysed yet. Later you'll be able to have
+          {{ lifts }} analysed, if the video is in 1080p.
+        </p>
+      } @else {
+        <p class="filming-note">Videos stay on this phone. Uninstalling LiftBig deletes them.</p>
       }
     </app-bottom-sheet>
   `,

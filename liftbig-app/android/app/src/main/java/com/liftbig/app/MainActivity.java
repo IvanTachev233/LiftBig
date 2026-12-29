@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SetRecorderPlugin.class);
+        registerPlugin(VideoUploadPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

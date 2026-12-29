@@ -275,6 +275,7 @@
           @if (set.notes) {
             <p class="set-notes">{{ set.notes }}</p>
           }
+          <ng-container *ngTemplateOutlet="upload; context: { $implicit: set, card: card, setNumber: si + 1 }"></ng-container>
         } @else {
           <!-- Swipe left to remove; a card keeps at least 1 set -->
           <app-swipe-delete-row
@@ -324,6 +325,7 @@
               </div>
             </ion-item>
           </app-swipe-delete-row>
+          <ng-container *ngTemplateOutlet="upload; context: { $implicit: set, card: card, setNumber: si + 1 }"></ng-container>
         }
       }
 
@@ -385,12 +387,41 @@
         <button
           type="button"
           class="film-btn"
+          [attr.data-set]="set?.id"
           [class.filmed]="hasClip(set)"
           [attr.aria-label]="filmLabel(card, set, setNumber)"
           (click)="filmSet(card, set, setNumber)"
         >
           <ion-icon [name]="hasClip(set) ? 'videocam' : 'videocam-outline'" aria-hidden="true"></ion-icon>
         </button>
+      }
+    </ng-template>
+
+    <!-- The set's video on its way to LiftBig. The live region is there, empty, before its first
+         text, or a screen reader could miss that; the percent is outside it -->
+    <ng-template #upload let-set let-card="card" let-setNumber="setNumber">
+      @let status = uploadOf(set);
+      @if (status || hasClip(set)) {
+        <div class="set-upload" [class.empty]="!status">
+          <p class="set-upload-text">
+            <span role="status">
+              @if (status) {
+                <span class="visually-hidden">Set {{ setNumber }}: </span>{{ uploadLabel(status) }}
+              }
+            </span>
+            @if (status) {
+              {{ uploadProgress(status) }}
+            }
+          </p>
+          @if (status && status.state === 'failed' && status.retry) {
+            <button
+              type="button"
+              class="set-upload-retry"
+              [attr.aria-label]="'Retry the upload of set ' + setNumber + ', ' + card.exerciseName"
+              (click)="retryUpload(set, $event)"
+            >Retry</button>
+          }
+        </div>
       }
     </ng-template>
 
