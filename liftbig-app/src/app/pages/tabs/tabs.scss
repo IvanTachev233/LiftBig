@@ -9,6 +9,9 @@ ion-tab-bar {
 }
 
 ion-tab-button {
+  // Ionic's 12px at the sides leaves no room for five labels in large text
+  --padding-start: 2px;
+  --padding-end: 2px;
   --padding-top: 6px;
   --padding-bottom: 4px;
   min-height: 44px;
@@ -16,15 +19,18 @@ ion-tab-button {
   // Replaces Ionic's md margins, which overflow the button and shrink both
   ion-icon {
     flex-shrink: 0;
+    // Not a font size, which the phone's text size setting would enlarge
+    width: 24px;
+    height: 24px;
     margin: 0;
-    font-size: 24px;
   }
 
   ion-label {
     flex-shrink: 0;
     margin: 4px 0 0;
-    font-size: 11px;
+    // The athlete tabs limit how far the phone's text size enlarges it
+    font-size: var(--tab-label-size, 11px);
     font-weight: 500;
-    line-height: 14px;
+    line-height: 1.27;
   }
 }

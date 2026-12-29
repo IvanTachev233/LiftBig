@@ -97,6 +97,12 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'gallery',
+        canActivate: [clientDashboardGuard],
+        loadComponent: () =>
+          import('./pages/gallery/gallery.page').then((m) => m.GalleryPage),
+      },
+      {
         path: 'profile',
         canActivate: [clientDashboardGuard],
         data: { coachUrl: '/coach/profile' },
