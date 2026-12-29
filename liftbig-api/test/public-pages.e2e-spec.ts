@@ -174,7 +174,7 @@ describe('Public pages (e2e)', () => {
         'you can film your sets and, when video upload is turned on',
         '<h2>Videos of your sets</h2>',
         'your phone asks you to allow the camera and the microphone',
-        "it stays there and isn't sent to us or anyone else",
+        "It stays there and isn't sent to us or anyone else unless you upload it",
         'delete the file you uploaded',
         "we don't use face recognition",
         'your coach can see the ones of workouts they assigned you',
