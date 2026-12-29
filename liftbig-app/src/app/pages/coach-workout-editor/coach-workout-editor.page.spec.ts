@@ -646,12 +646,12 @@ describe('CoachWorkoutEditorPage', () => {
       'Remove set 1',
       'Remove set 2',
     ]);
-    expect(buttons().every((b) => !b.disabled)).toBeTrue();
+    expect(buttons()[0].classList).toContain('swipe-delete');
+    expect(buttons()[0].querySelector('ion-icon').name).toBe('trash-outline');
 
     await component.removeSet(component.exerciseGroups[0], 0);
     fixture.detectChanges();
-    expect(buttons().length).toBe(1);
-    expect(buttons()[0].disabled).toBeTrue();
+    expect(buttons()).toEqual([]);
     expect(confirmSpy.confirm).not.toHaveBeenCalled();
 
     const body = saveAndGetPut();
@@ -874,6 +874,19 @@ describe('CoachWorkoutEditorPage', () => {
       ]);
     });
 
+    it('a logged set stays when it became the last one while the question was open', async () => {
+      loadLogged();
+      const group = component.exerciseGroups[0];
+      confirmSpy.confirm.and.callFake(async () => {
+        group.sets.splice(1, 1);
+        return true;
+      });
+
+      await component.removeSet(group, 0);
+
+      expect(group.sets.map((s) => s.id)).toEqual(['s1']);
+    });
+
     it('deleting an unlogged set does not ask', async () => {
       loadLogged();
 
@@ -1002,9 +1015,9 @@ describe('CoachWorkoutEditorPage', () => {
       const texts = menuSpy.open.calls.mostRecent().args[0].map((a) => a.text);
       expect(texts).toEqual(['Replace', 'Move up in superset', 'Delete superset', 'Remove']);
 
-      // No inline arrows, Replace or delete buttons
+      // No inline arrows, Replace or delete buttons; a set's trash button is behind its swipe
       expect(fixture.nativeElement.querySelector('[name="arrow-up-outline"]')).toBeNull();
-      expect(fixture.nativeElement.querySelector('[name="trash-outline"]')).toBeNull();
+      expect(fixture.nativeElement.querySelector(':not(.swipe-delete-inner) > [name="trash-outline"]')).toBeNull();
       expect(buttonsLabelled('Replace Squat')).toEqual([]);
       // The superset has one handle for the whole block
       expect(el('ion-card.exercise-card').querySelectorAll('ion-reorder').length).toBe(1);

@@ -39,8 +39,8 @@ resource "google_cloud_run_v2_service" "this" {
 
   template {
     service_account                  = google_service_account.runtime.email
-    max_instance_request_concurrency = 80
-    timeout                          = "300s"
+    max_instance_request_concurrency = var.concurrency
+    timeout                          = "${var.request_timeout_seconds}s"
 
     scaling {
       max_instance_count = var.max_instances

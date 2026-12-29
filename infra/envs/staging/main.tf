@@ -35,7 +35,7 @@ module "service" {
   name                    = local.service
   runtime_sa_id           = "liftbig-api-runtime"
   runtime_sa_display_name = "liftbig-api runtime"
-  secrets                 = ["DATABASE_URL", "JWT_SECRET"]
+  secrets                 = ["DATABASE_URL", "JWT_SECRET", "VISION_API_KEY"]
   max_instances           = 2
   domain                  = "staging-api.liftbig.co"
 }
@@ -66,6 +66,18 @@ resource "google_storage_bucket_iam_member" "media_public" {
   bucket = google_storage_bucket.media.name
   role   = "roles/storage.legacyObjectReader"
   member = "allUsers"
+}
+
+# Users' set videos, private (ADR 0040). In Belgium, where the privacy policy
+# says they are, not with the other buckets in London.
+module "video_bucket" {
+  source = "../../modules/video-bucket"
+
+  project_id           = local.project_id
+  name                 = "liftbig-user-uploads-staging"
+  location             = "EUROPE-WEST1"
+  api_runtime_sa_email = module.service.runtime_sa_email
+  api_runtime_sa_name  = module.service.runtime_sa_name
 }
 
 # --- Monitoring -------------------------------------------------------------

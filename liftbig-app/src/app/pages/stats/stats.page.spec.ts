@@ -9,8 +9,14 @@ import { ToastController } from '@ionic/angular';
 import { StatsPage } from './stats.page';
 import { WorkoutListItemComponent } from '../../shared/components/workout-list-item/workout-list-item.component';
 import { environment } from '../../../environments/environment';
+import { AuthService } from '../../core/auth.service';
+import { fakeToken } from '../../core/auth.testing';
+import { OUTBOX_PLATFORM } from '../../core/outbox.service';
+import { FakeOutboxPlatform } from '../../core/outbox.testing';
+import { SetClipsService } from '../../core/set-clips.service';
 import { Workout, WorkoutStatus } from '../../core/workout.service';
 import { WeightUnitService } from '../../core/weight-unit.service';
+import { ConfirmSheetService } from '../../shared/ui/confirm-sheet.component';
 
 // Saturday 10 Oct 2026, a minute before midnight on the device
 const NOW = new Date(2026, 9, 10, 23, 59);
@@ -40,6 +46,8 @@ describe('StatsPage', () => {
   let toastControllerSpy: jasmine.SpyObj<ToastController>;
   let toastSpy: jasmine.SpyObj<HTMLIonToastElement>;
   let endToast: (role: 'timeout' | 'cancel') => void;
+  let storage: FakeOutboxPlatform;
+  let confirmSheet: jasmine.SpyObj<ConfirmSheetService>;
 
   // Polls until the condition holds; slider close() timing varies
   function flushMicrotasks(
@@ -72,6 +80,10 @@ describe('StatsPage', () => {
     toastControllerSpy = jasmine.createSpyObj('ToastController', ['create']);
     toastControllerSpy.create.and.resolveTo(toastSpy);
 
+    storage = new FakeOutboxPlatform();
+    confirmSheet = jasmine.createSpyObj('ConfirmSheetService', ['confirm']);
+    confirmSheet.confirm.and.resolveTo(false);
+
     TestBed.configureTestingModule({
       imports: [StatsPage],
       providers: [
@@ -79,6 +91,8 @@ describe('StatsPage', () => {
         provideHttpClientTesting(),
         provideRouter([]),
         { provide: ToastController, useValue: toastControllerSpy },
+        { provide: OUTBOX_PLATFORM, useValue: storage },
+        { provide: ConfirmSheetService, useValue: confirmSheet },
       ],
     });
     fixture = TestBed.createComponent(StatsPage);
@@ -328,6 +342,36 @@ describe('StatsPage', () => {
       fixture.detectChanges();
       expect(rows()).toEqual(['Workout b']);
       expect(component.workouts!.map((w) => w.id)).toEqual(['b']);
+    });
+
+    it("deletes the workout's set videos from the phone with it, not before", async () => {
+      const keepSets = spyOn(TestBed.inject(SetClipsService), 'keepSets').and.resolveTo();
+      const deleting = enterAndDelete();
+      await flushMicrotasks(() => toastSpy.present.calls.count() > 0);
+      expect(keepSets).not.toHaveBeenCalled();
+      endToast('timeout');
+      await flushMicrotasks(() => {
+        const reqs = httpMock.match({ method: 'DELETE', url: `${url}/a` });
+        reqs.forEach((r) => r.flush(null));
+        return reqs.length > 0;
+      });
+      await deleting;
+      expect(keepSets).toHaveBeenCalledOnceWith('a', []);
+    });
+
+    it('asks before deleting a workout with a video, also when no workout was opened since the app started', async () => {
+      TestBed.inject(AuthService).setSession(fakeToken('CLIENT', { id: 'u1' }));
+      storage.data.set('set-clips.u1', JSON.stringify([{ setId: 's1', workoutId: 'a', file: 'clip-1.mp4' }]));
+      component.ionViewWillEnter();
+      httpMock.expectOne(url).flush([workout('a', '2026-10-09', 'IN_PROGRESS', 0)]);
+      fixture.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve));
+
+      fixture.nativeElement.querySelector('ion-item-option').click();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(confirmSheet.confirm).toHaveBeenCalledTimes(1);
+      expect(rows()).toEqual(['Workout a']);
+      expect(toastControllerSpy.create).not.toHaveBeenCalled();
     });
 
     it('Undo puts the row and the totals back and sends nothing', async () => {

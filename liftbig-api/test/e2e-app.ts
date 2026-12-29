@@ -17,13 +17,16 @@ import {
   PRIVACY_VERSION,
   TERMS_VERSION,
 } from '../src/policies/policy-versions';
+import { VideoStorage } from '../src/videos/storage/video-storage';
 import { E2E_DATABASE, e2eDataSourceOptions } from './e2e-database';
 import { FakeGithubIssueTransport } from './fake-github-issue.transport';
+import { FakeVideoStorage } from './fake-video-storage';
 
 // Boots the full AppModule on the e2e database, with the same global pipe
 // as main.ts. The schema is rebuilt from scratch unless dropSchema is false.
-// Mails, screenshots and GitHub issues are kept in memory; read them with
-// sentMails(app), bugReportStorage(app) and githubIssueTransport(app).
+// Mails, screenshots, GitHub issues and set videos are kept in memory; read
+// them with sentMails(app), bugReportStorage(app), githubIssueTransport(app)
+// and videoStorage(app).
 export async function createE2eApp({
   dropSchema = true,
 }: { dropSchema?: boolean } = {}): Promise<INestApplication<App>> {
@@ -46,6 +49,8 @@ export async function createE2eApp({
     .useValue(new InMemoryBugReportStorage())
     .overrideProvider(GithubIssueTransport)
     .useValue(new FakeGithubIssueTransport())
+    .overrideProvider(VideoStorage)
+    .useValue(new FakeVideoStorage())
     .compile();
 
   const app = moduleRef.createNestApplication<INestApplication<App>>();
@@ -74,6 +79,11 @@ export function githubIssueTransport(
   app: INestApplication<App>,
 ): FakeGithubIssueTransport {
   return app.get(GithubIssueTransport);
+}
+
+// The video bucket double for e2e tests; see FakeVideoStorage.
+export function videoStorage(app: INestApplication<App>): FakeVideoStorage {
+  return app.get(VideoStorage);
 }
 
 export interface E2eUser {

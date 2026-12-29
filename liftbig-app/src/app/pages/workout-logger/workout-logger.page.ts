@@ -10,7 +10,7 @@ import { RouterModule, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { addIcons } from 'ionicons';
-import { trophy } from 'ionicons/icons';
+import { trophy, videocam, videocamOutline } from 'ionicons/icons';
 import {
   AddSetRequest,
   CreateWorkoutRequest,
@@ -50,10 +50,13 @@ import {
 import { ActiveWorkoutService } from '../../core/active-workout.service';
 import { AuthService } from '../../core/auth.service';
 import { newClientId } from '../../core/client-id';
+import { FeatureFlagsService } from '../../core/feature-flags.service';
 import { MAX_REPS, MAX_WEIGHT_KG } from '../../core/server-limits';
 import { OutboxEntry, OutboxResult, OutboxService } from '../../core/outbox.service';
 import { WorkoutCopyService } from '../../core/workout-copy.service';
 import { ReadCacheService } from '../../core/read-cache.service';
+import { SetClipsService, theirVideos } from '../../core/set-clips.service';
+import { isAnalysedLift } from '../../shared/analysed-lift';
 import { predictPb, PbLift } from '../../shared/pb-predict';
 import { ExerciseHistoryModalComponent } from '../../shared/components/exercise-history-modal/exercise-history-modal.component';
 import { WeightUnitService } from '../../core/weight-unit.service';
@@ -63,7 +66,9 @@ import { ProgramService, sessionPosition } from '../../core/program.service';
 import { OverflowAction, OverflowMenuService } from '../../shared/ui/overflow-menu.service';
 import { StatusPillComponent } from '../../shared/ui/status-pill.component';
 import { ProgressBarComponent } from '../../shared/ui/progress-bar.component';
+import { FilmSetService } from './film-set.service';
 import { RestBarComponent } from './rest-bar.component';
+import { SwipeDeleteRowComponent } from '../../shared/ui/swipe-delete-row.component';
 
 // Makes element ids unique when more than one page instance is in the DOM
 let nextPageId = 0;
@@ -159,6 +164,7 @@ import { ConfirmSheetService } from '../../shared/ui/confirm-sheet.component';
     StatusPillComponent,
     ProgressBarComponent,
     RestBarComponent,
+    SwipeDeleteRowComponent,
   ],
 })
 export class WorkoutLoggerPage implements OnInit, OnDestroy {
@@ -177,6 +183,9 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
   private outbox = inject(OutboxService);
   private copies = inject(WorkoutCopyService);
   private cache = inject(ReadCacheService);
+  private flags = inject(FeatureFlagsService);
+  private clips = inject(SetClipsService);
+  private filmSets = inject(FilmSetService);
 
   // Rest countdown, started when a set is logged
   readonly rest = new RestTimer();
@@ -231,8 +240,8 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
   private results: Subscription;
 
   constructor() {
-    // Bundled so a new PB's trophy shows without fetching its SVG
-    addIcons({ trophy });
+    // Bundled so a new PB's trophy and a new video's icon show without fetching their SVGs
+    addIcons({ trophy, videocam, videocamOutline });
     this.results = this.outbox.completed$.subscribe((result) => this.onResult(result));
     // Without a connection Finish doesn't wait: the change is on the phone
     effect(() => {
@@ -242,6 +251,8 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
   }
 
   ngOnInit() {
+    void this.flags.start();
+    void this.clips.start();
     // Without a connection, the lists and workouts last loaded on this phone
     this.exercises$ = this.cache
       .read('exercises', this.workoutService.getExercises())
@@ -271,7 +282,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
             catchError((error: unknown) => {
               const copy = this.copies.get(id);
               if (copy) return of(this.toLoggerWorkout(copy));
-              if (error instanceof HttpErrorResponse && error.status === 404) this.gone(id);
+              if (error instanceof HttpErrorResponse && error.status === 404) this.gone(id, error);
               return EMPTY;
             }),
           );
@@ -503,9 +514,12 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     );
     if (!members.length) return;
 
+    const videos = this.videosOf(members);
     const confirmed = await this.confirmSheet.confirm({
       title: 'Delete superset?',
-      message: `Removes ${members.length} exercises and their sets`,
+      message: videos
+        ? `Removes ${members.length} exercises, their sets and ${videos}`
+        : `Removes ${members.length} exercises and their sets`,
       confirmLabel: 'Delete superset',
     });
     if (!confirmed) return;
@@ -521,26 +535,31 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
 
   addSetToExercise(card: LoggerCard) {
     if (!card.newWeight || !card.newReps) return;
+    if (this.addTypedSet(card, true)) this.startRest();
+  }
+
+  /** Adds and saves the set of the card's first row; without a weight it has none, without reps it has 1 */
+  private addTypedSet(card: LoggerCard, made: true | null): LoggerSet | null {
     const currentWorkout = this.workoutSubject.value;
-    if (!currentWorkout) return;
+    if (!currentWorkout) return null;
 
     const set: LoggerSet = {
       id: newClientId(),
       weight: this.units.toKg(this.toNumber(card.newWeight)),
       // The API takes whole reps
       reps: Math.max(1, this.toNumber(card.newReps, true) ?? 1),
-      made: true,
+      made,
       actualReps: null,
       actualWeight: null,
       notes: null,
       pb: false,
     };
     card.sets.push(set);
-    this.predictPb(set);
+    if (made) this.predictPb(set);
     card.newWeight = null;
     card.newReps = null;
     this.saveAddedSet(currentWorkout, card, set);
-    this.startRest();
+    return set;
   }
 
   /** "+ Add set": an unlogged set with the previous set's planned reps and weight */
@@ -626,18 +645,46 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     });
   }
 
-  removeSet(set: LoggerSet) {
-    const card = this.cards.find((c) => c.sets.includes(set));
+  /** Removes the set; one with a video asks first, since the video goes with it */
+  async removeSet(set: LoggerSet) {
     // A card keeps at least 1 set; delete the exercise to drop it
-    if (!card || card.sets.length <= 1) return;
+    const removable = () => this.cards.find((c) => c.sets.length > 1 && c.sets.includes(set));
+    if (!removable()) return;
+    if (
+      this.hasClip(set) &&
+      !(await this.confirmSheet.confirm({
+        title: 'Remove this set?',
+        message: 'Its video is deleted from this phone too.',
+        confirmLabel: 'Remove set',
+      }))
+    ) {
+      return;
+    }
 
+    // The card may have changed while the question was open
+    const card = removable();
+    if (!card) return;
     card.sets.splice(card.sets.indexOf(set), 1);
     this.saveCards();
   }
 
-  removeExercise(card: LoggerCard) {
+  /** Removes the exercise and its sets; one with videos asks first, since they go with it */
+  async removeExercise(card: LoggerCard) {
+    const videos = this.videosOf([card]);
+    if (
+      videos &&
+      !(await this.confirmSheet.confirm({
+        title: 'Remove this exercise?',
+        message: `Removes its sets and ${videos}`,
+        confirmLabel: 'Remove exercise',
+      }))
+    ) {
+      return;
+    }
+
+    // The workout may have changed while the question was open
     const currentWorkout = this.workoutSubject.value;
-    if (!currentWorkout) return;
+    if (!currentWorkout?.cards.includes(card)) return;
 
     // A superset left with 1 member is no longer a superset
     currentWorkout.cards = normalizeSupersets(
@@ -653,6 +700,51 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     this.predictPb(set);
     this.saveCards();
     if (set.made !== null) this.startRest();
+  }
+
+  /** Any set of any exercise can be filmed, on a phone that can film */
+  readonly canFilm = this.clips.available;
+
+  /** An exercise that isn't in the list, e.g. not loaded, counts too: it may be one that is analysed */
+  private isAnalysed(card: LoggerCard): boolean {
+    const exercise = this.exercisesList.find((e) => e.id === card.exerciseId);
+    return this.flags.vision() && (!exercise || isAnalysedLift(exercise));
+  }
+
+  hasClip(set?: LoggerSet): boolean {
+    return !!set && !!this.clips.forSet(set.id);
+  }
+
+  /** "their video", "their 2 videos"; empty when the sets of these cards have none */
+  private videosOf(cards: LoggerCard[]): string {
+    const count = cards.reduce((sum, card) => sum + card.sets.filter((set) => this.hasClip(set)).length, 0);
+    return count ? theirVideos(count) : '';
+  }
+
+  filmLabel(card: LoggerCard, set: LoggerSet | undefined, setNumber: number): string {
+    const name = `set ${setNumber}, ${card.exerciseName}`;
+    return this.hasClip(set) ? `Video of ${name}, options` : `Record a video of ${name}`;
+  }
+
+  /**
+   * Films the set, or offers what can be done with its video. Without a set
+   * it films the card's first one, which is added from its row, not logged,
+   * whatever is filled in: the lifter can correct it afterwards.
+   */
+  filmSet(card: LoggerCard, existing: LoggerSet | undefined, setNumber: number) {
+    if (this.filmSets.busy) return;
+    const set = existing ?? this.addTypedSet(card, null);
+    if (!set) return;
+    const workoutId = this.workoutSubject.value?.id;
+    if (workoutId) void this.filmSets.open({ setId: set.id, workoutId, setNumber, analysed: () => this.isAnalysed(card) });
+  }
+
+  /** Deletes videos on this phone of sets the workout no longer has */
+  private dropClips() {
+    const workoutId = this.workoutSubject.value?.id;
+    if (!workoutId) return;
+    const kept = this.cards.reduce<string[]>((ids, card) => [...ids, ...card.sets.map((set) => set.id)], []);
+    void this.clips.keepSets(workoutId, kept);
   }
 
   madeState(set: LoggerSet) {
@@ -886,7 +978,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
         await this.removeSuperset(card.supersetGroup);
         break;
       case 'remove':
-        this.removeExercise(card);
+        await this.removeExercise(card);
         break;
     }
   }
@@ -916,6 +1008,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     if (!currentWorkout || !currentWorkout.id || currentWorkout.assigned) return;
     const body: UpdateWorkoutRequest = { exercises: this.cardsBody(currentWorkout.cards) };
     this.send(currentWorkout, 'PATCH', `/workouts/${currentWorkout.id}`, body);
+    this.dropClips();
   }
 
   /**
@@ -1134,8 +1227,10 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
   }
 
   /** Deleted on the server, e.g. a planned session of an abandoned program */
-  private gone(id: string) {
+  private gone(id: string, error: HttpErrorResponse) {
     this.cache.forgetWorkout(id);
+    // Videos can't be fetched again, so only the API's own 404 deletes them, not a gateway's
+    if (error.error?.statusCode === 404) void this.clips.keepSets(id, []);
     void this.showToast('This workout no longer exists');
     this.router.navigate([this.dashboardUrl()]);
   }

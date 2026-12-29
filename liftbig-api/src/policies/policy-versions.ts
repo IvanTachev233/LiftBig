@@ -3,7 +3,7 @@
 // user who hasn't accepted (or been shown) it is asked again. Each consent
 // wording, old and new, is kept in docs/privacy/consent-texts.md.
 export const TERMS_VERSION = '2026-10-21';
-export const PRIVACY_VERSION = '2026-11-06';
+export const PRIVACY_VERSION = '2026-12-29';
 
 export enum PolicyDocument {
   TERMS = 'terms',
@@ -23,8 +23,8 @@ export const DOCUMENT_VERSIONS: Record<PolicyDocument, string> = {
 };
 
 export const CONSENT_TEXT_VERSIONS: Record<ConsentPurpose, string> = {
-  [ConsentPurpose.HEALTH_DATA]: '2026-10-21',
-  [ConsentPurpose.VIDEO_TRAINING]: '2026-10-21',
+  [ConsentPurpose.HEALTH_DATA]: '2026-12-29',
+  [ConsentPurpose.VIDEO_TRAINING]: '2026-12-29',
   [ConsentPurpose.PRODUCT_EMAILS]: '2026-10-21',
 };
 

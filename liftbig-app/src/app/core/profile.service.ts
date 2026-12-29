@@ -4,6 +4,7 @@ import { tap } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 import { AgreementStatus, AgreementsService } from './agreements.service';
 import { AuthService, User } from './auth.service';
+import { FeatureFlags, FeatureFlagsService } from './feature-flags.service';
 import { RestTimeService } from './rest-time';
 import { WeightUnit, WeightUnitService } from './weight-unit.service';
 
@@ -16,10 +17,12 @@ export interface Profile extends Partial<AgreementStatus> {
   weightUnit: WeightUnit;
   /** Missing from an API that predates the rest timer */
   restSeconds?: number;
+  /** Missing from an API that predates feature flags */
+  flags?: FeatureFlags;
 }
 
 // The signed-in user's profile; every answer updates the weight unit, the
-// rest time and the terms acceptance and consents
+// rest time, the terms acceptance and consents, and the feature flags
 @Injectable({ providedIn: 'root' })
 export class ProfileService {
   private http = inject(HttpClient);
@@ -27,6 +30,7 @@ export class ProfileService {
   private units = inject(WeightUnitService);
   private restTime = inject(RestTimeService);
   private agreements = inject(AgreementsService);
+  private flags = inject(FeatureFlagsService);
   private url = `${environment.apiUrl}/users/me`;
 
   getMe() {
@@ -80,6 +84,8 @@ export class ProfileService {
     this.units.setUnit(profile.weightUnit);
     this.restTime.set(profile.restSeconds);
     // An answer that arrives after a sign-out or another sign-in isn't this user's
-    if (profile.id === this.auth.currentUser()?.id) this.agreements.apply(profile);
+    if (profile.id !== this.auth.currentUser()?.id) return;
+    this.agreements.apply(profile);
+    this.flags.apply(profile.id, profile.flags);
   }
 }

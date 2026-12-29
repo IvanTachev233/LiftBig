@@ -204,6 +204,7 @@ jobs:
       BUG_REPORTS_ENABLED: ${{ vars.BUG_REPORTS_ENABLED }} # staging: false (503)
       GITHUB_FEEDBACK_REPO: ${{ vars.FEEDBACK_REPO }} # empty: no GitHub issue is filed
       EXERCISE_MEDIA_BASE_URL: ${{ vars.EXERCISE_MEDIA_BASE_URL }} # staging demo media bucket
+      SET_VIDEO_BUCKET: ${{ vars.SET_VIDEO_BUCKET }} # private bucket for set videos; empty: they are off (503)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: auth
@@ -297,6 +298,7 @@ jobs:
       BUG_REPORTS_ENABLED: ${{ vars.BUG_REPORTS_ENABLED }} # empty: on
       GITHUB_FEEDBACK_REPO: ${{ vars.FEEDBACK_REPO }} # Actions variables can't start with GITHUB_; empty: no GitHub issue is filed
       EXERCISE_MEDIA_BASE_URL: ${{ vars.EXERCISE_MEDIA_BASE_URL }} # demo media bucket URL empty: no exercise demos
+      SET_VIDEO_BUCKET: ${{ vars.SET_VIDEO_BUCKET }} # private bucket for set videos; empty: they are off (503)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: auth

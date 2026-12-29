@@ -34,7 +34,8 @@ export function workoutStatusLabel(
 
 /**
  * Deleting asks first for a completed workout or one with a logged set;
- * planned, missed and empty workouts go straight to the undo toast.
+ * planned, missed and empty workouts go straight to the undo toast. The
+ * history row also asks for one that has videos on this phone.
  */
 export function needsDeleteConfirm(workout: Pick<Workout, 'status' | 'exercises'>): boolean {
   return (

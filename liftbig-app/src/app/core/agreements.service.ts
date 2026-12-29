@@ -18,8 +18,8 @@ export const OPTIONAL_PURPOSES: readonly OptionalPurpose[] = ['video_training', 
  * wording change ships with a new build and a new version here.
  */
 export const CONSENT_TEXT_VERSIONS: Record<ConsentPurpose, string> = {
-  health_data: '2026-10-21',
-  video_training: '2026-10-21',
+  health_data: '2026-12-29',
+  video_training: '2026-12-29',
   product_emails: '2026-10-21',
 };
 
