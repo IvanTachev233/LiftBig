@@ -4,7 +4,7 @@ import { AgreementStatus, Policies } from './agreements.service';
 export const POLICIES: Policies = {
   termsVersion: '2026-10-21',
   privacyVersion: '2026-10-21',
-  consentTextVersions: { health_data: '2026-10-21', video_training: '2026-10-21', product_emails: '2026-10-21' },
+  consentTextVersions: { health_data: '2026-12-29', video_training: '2026-12-29', product_emails: '2026-10-21' },
   contactEmail: 'privacy@example.com',
 };
 

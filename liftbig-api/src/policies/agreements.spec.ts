@@ -6,6 +6,7 @@ import {
   pendingAgreements,
 } from './agreements';
 import {
+  CONSENT_TEXT_VERSIONS,
   ConsentPurpose,
   PolicyDocument,
   PRIVACY_VERSION,
@@ -35,9 +36,17 @@ function message(run: () => unknown): string {
 }
 
 describe('policy versions', () => {
-  it('match the approved texts: Terms of 2026-10-21, privacy policy of 2026-11-06 (bug reports, LB-38)', () => {
+  it('match the approved texts: Terms of 2026-10-21, privacy policy of 2026-12-29 (videos of sets, LB-R05 and LB-R02)', () => {
     expect(TERMS_VERSION).toBe('2026-10-21');
-    expect(PRIVACY_VERSION).toBe('2026-11-06');
+    expect(PRIVACY_VERSION).toBe('2026-12-29');
+  });
+
+  it('match the consent texts: training data and video training of 2026-12-29 (videos), emails of 2026-10-21', () => {
+    expect(CONSENT_TEXT_VERSIONS).toEqual({
+      health_data: '2026-12-29',
+      video_training: '2026-12-29',
+      product_emails: '2026-10-21',
+    });
   });
 });
 
