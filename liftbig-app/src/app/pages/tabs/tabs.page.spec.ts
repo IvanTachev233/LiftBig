@@ -26,11 +26,12 @@ describe('Tab pages', () => {
     }));
   }
 
-  it('gives an athlete Today, Programs, History and Profile', () => {
+  it('gives an athlete Today, Programs, History, Gallery and Profile', () => {
     expect(tabs(AthleteTabsPage)).toEqual([
       { tab: 'today', icon: 'calendar-outline', label: 'Today' },
       { tab: 'programs', icon: 'layers-outline', label: 'Programs' },
       { tab: 'history', icon: 'time-outline', label: 'History' },
+      { tab: 'gallery', icon: 'videocam-outline', label: 'Gallery' },
       { tab: 'profile', icon: 'person-outline', label: 'Profile' },
     ]);
   });

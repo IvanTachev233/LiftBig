@@ -1,0 +1,66 @@
+<app-tab-header title="Gallery" />
+
+<ion-content class="screen-tab" [fullscreen]="true">
+  <app-large-title title="Gallery" />
+
+  @if (problem(); as problem) {
+    <div class="problem">
+      <p role="alert">{{ problem }}</p>
+      <ion-button class="btn-secondary" (click)="refresh()">Try again</ion-button>
+    </div>
+  }
+
+  @if (rows(); as rows) {
+    @if (rows.length) {
+      <ul class="video-list" aria-label="Uploaded videos">
+        @for (row of rows; track row.video.id) {
+          <li>
+            <button
+              type="button"
+              class="row-button video-row"
+              [attr.aria-label]="'Play video: ' + row.text.full"
+              (click)="play(row.video)"
+            >
+              <span class="video-tile" aria-hidden="true"><ion-icon name="videocam-outline"></ion-icon></span>
+              <span class="video-main">
+                <span class="video-name">{{ row.text.title }}</span>
+                @if (row.text.figures || row.text.date) {
+                  <span class="video-figures">
+                    @if (row.text.figures) {
+                      <span class="num">{{ row.text.figures }}</span>
+                    }
+                    @if (row.text.date) {
+                      <span>{{ row.text.date }}</span>
+                    }
+                  </span>
+                }
+              </span>
+              <ion-icon class="chevron" name="chevron-forward" aria-hidden="true"></ion-icon>
+            </button>
+          </li>
+        }
+      </ul>
+    } @else if (!hasMore()) {
+      <p class="empty-state" role="status">
+        No uploaded videos yet. Film a set in a workout and upload its video to see it here.
+      </p>
+    }
+
+    @if (moreProblem(); as problem) {
+      <div class="problem">
+        <p role="alert">{{ problem }}</p>
+        <ion-button class="btn-secondary" (click)="loadMore()">Try again</ion-button>
+      </div>
+    } @else if (hasMore()) {
+      <ion-infinite-scroll threshold="25%" (ionInfinite)="loadMore($event)">
+        <ion-infinite-scroll-content></ion-infinite-scroll-content>
+      </ion-infinite-scroll>
+    }
+  } @else if (unavailable()) {
+    <p class="empty-state" role="status">
+      Uploading videos isn't available on your account yet. A video you film stays on this phone, in the set you filmed.
+    </p>
+  } @else if (!problem()) {
+    <ion-spinner class="block mx-auto mt-10" role="progressbar" aria-label="Loading videos"></ion-spinner>
+  }
+</ion-content>

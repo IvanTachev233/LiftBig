@@ -1,0 +1,92 @@
+.video-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    border-bottom: 1px solid var(--divider);
+  }
+}
+
+.video-row {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 10px + 4 * var(--fluid), 14px);
+  min-height: 64px;
+  padding: 12px 0;
+}
+
+// Keeps the place for a still image (LB-R04c)
+.video-tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-soft);
+
+  // Not a font size, which the phone's text size setting would enlarge
+  ion-icon {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+.video-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.video-name {
+  font-size: clamp(14px, 14px + var(--fluid), 15px);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.video-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+
+  .num {
+    font-size: 17px;
+    line-height: 1.2;
+    color: var(--text);
+  }
+}
+
+.chevron {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--icon-muted);
+}
+
+.problem {
+  margin: 0 0 8px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  font-size: 14px;
+  line-height: 1.45;
+
+  p {
+    margin: 0 0 12px;
+  }
+}
+
+.empty-state {
+  margin: 32px 0;
+  text-align: center;
+  color: var(--text-2);
+}
