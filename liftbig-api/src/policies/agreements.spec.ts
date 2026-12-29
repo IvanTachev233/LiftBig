@@ -35,9 +35,9 @@ function message(run: () => unknown): string {
 }
 
 describe('policy versions', () => {
-  it('match the approved texts: Terms of 2026-10-21, privacy policy of 2026-11-06 (bug reports, LB-38)', () => {
+  it('match the approved texts: Terms of 2026-10-21, privacy policy of 2026-12-29 (videos of sets, LB-R05 and LB-R02)', () => {
     expect(TERMS_VERSION).toBe('2026-10-21');
-    expect(PRIVACY_VERSION).toBe('2026-11-06');
+    expect(PRIVACY_VERSION).toBe('2026-12-29');
   });
 });
 
