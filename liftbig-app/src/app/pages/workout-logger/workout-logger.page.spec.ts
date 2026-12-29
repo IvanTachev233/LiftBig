@@ -1517,14 +1517,24 @@ describe('WorkoutLoggerPage', () => {
         );
       }
 
-      it('disables the remove-set button of a card with 1 set, and removeSet on it changes nothing and sends no PATCH', () => {
+      it('shows the same red trash button as deleting a workout, and a full swipe removes the set too', () => {
+        createComponentWithNoId();
+        loadWorkout('w32', [card('c1', 'ex1', 'Bench Press', [5, 4])]);
+
+        const button = removeSetButtons()[0];
+        expect(button.classList).toContain('swipe-delete');
+        expect(button.querySelector('ion-icon').name).toBe('trash-outline');
+        expect(button.textContent.trim()).toBe('Remove');
+
+        button.parentElement.dispatchEvent(new CustomEvent('ionSwipe', { detail: { side: 'end' } }));
+        expect(patchBody('w32').exercises[0].sets.map((s: any) => s.id)).toEqual(['c1-s2']);
+      });
+
+      it('has no remove-set button on a card with 1 set, and removeSet on it changes nothing and sends no PATCH', () => {
         createComponentWithNoId();
         loadWorkout('w30', [card('c1', 'ex1', 'Bench Press', [5])]);
 
-        const buttons = removeSetButtons();
-        expect(buttons.length).toBe(1);
-        expect(buttons[0].getAttribute('aria-label')).toBe('Remove set 1');
-        expect(buttons[0].disabled).toBeTrue();
+        expect(removeSetButtons()).toEqual([]);
 
         const set = component.cards[0].sets[0];
         component.removeSet(set);
@@ -1536,13 +1546,12 @@ describe('WorkoutLoggerPage', () => {
         expect(current().cards[0].sets).toEqual([set]);
       });
 
-      it('with 2 sets, removing one PATCHes 1 set and the remaining button becomes disabled', () => {
+      it('with 2 sets, removing one PATCHes 1 set and the remaining set has no button', () => {
         createComponentWithNoId();
         loadWorkout('w31', [card('c1', 'ex1', 'Bench Press', [5, 4])]);
 
-        let buttons = removeSetButtons();
-        expect(buttons.length).toBe(2);
-        expect(buttons.every((b) => !b.disabled)).toBeTrue();
+        const buttons = removeSetButtons();
+        expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Remove set 1', 'Remove set 2']);
 
         buttons[0].click();
 
@@ -1552,12 +1561,10 @@ describe('WorkoutLoggerPage', () => {
         ]);
 
         fixture.detectChanges();
-        buttons = removeSetButtons();
-        expect(buttons.length).toBe(1);
-        expect(buttons[0].disabled).toBeTrue();
+        expect(removeSetButtons()).toEqual([]);
       });
 
-      it('disables the remove-set button of a superset member with 1 set', () => {
+      it('has no remove-set button on a superset member with 1 set', () => {
         createComponentWithNoId();
         const sg = '99999999-9999-4999-8999-999999999999';
         loadWorkout('w32', [
@@ -1567,8 +1574,8 @@ describe('WorkoutLoggerPage', () => {
 
         const rowCard = component.cards.find((c) => c.exerciseId === 'ex2')!;
         expect(rowCard.sets.length).toBe(1);
-        const disabled = removeSetButtons().filter((b) => b.disabled);
-        expect(disabled.length).toBe(1);
+        // Both of the other member's sets
+        expect(removeSetButtons().map((b) => b.getAttribute('aria-label'))).toEqual(['Remove set 1', 'Remove set 2']);
 
         component.removeSet(rowCard.sets[0]);
         httpTesting.expectNone((req) => req.method === 'PATCH');

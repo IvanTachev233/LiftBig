@@ -33,6 +33,7 @@ import {
 } from 'ionicons/icons';
 import { OverflowAction, OverflowMenuService } from '../../shared/ui/overflow-menu.service';
 import { BottomSheetService } from '../../shared/ui/bottom-sheet.service';
+import { SwipeDeleteRowComponent } from '../../shared/ui/swipe-delete-row.component';
 import { CardNoteSheetComponent } from './card-note-sheet.component';
 import { WeightUnitService } from '../../core/weight-unit.service';
 import {
@@ -91,7 +92,7 @@ import { ConfirmSheetService } from '../../shared/ui/confirm-sheet.component';
   templateUrl: './coach-workout-editor.page.html',
   styleUrls: ['./coach-workout-editor.page.scss'],
   standalone: true,
-  imports: [CommonModule, IonicModule, RouterModule, FormsModule],
+  imports: [CommonModule, IonicModule, RouterModule, FormsModule, SwipeDeleteRowComponent],
 })
 export class CoachWorkoutEditorPage implements OnInit {
   private route = inject(ActivatedRoute);
@@ -326,8 +327,9 @@ export class CoachWorkoutEditorPage implements OnInit {
     ) {
       return;
     }
+    // The card may have changed while the question was open; it keeps at least 1 set
     const i = group.sets.indexOf(set);
-    if (i >= 0) group.sets.splice(i, 1);
+    if (i >= 0 && group.sets.length > 1) group.sets.splice(i, 1);
   }
 
   /** Removes a card; one with a logged result needs confirming first */

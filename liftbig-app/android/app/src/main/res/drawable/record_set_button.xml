@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A red disc in a white ring; a square while filming (activated) -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#66000000" />
+            <stroke android:width="4dp" android:color="#FFFFFFFF" />
+        </shape>
+    </item>
+    <item android:bottom="10dp" android:left="10dp" android:right="10dp" android:top="10dp">
+        <selector>
+            <item android:state_activated="true">
+                <inset android:inset="12dp">
+                    <shape android:shape="rectangle">
+                        <solid android:color="#FFE5484D" />
+                        <corners android:radius="6dp" />
+                    </shape>
+                </inset>
+            </item>
+            <item android:state_enabled="false">
+                <shape android:shape="oval">
+                    <solid android:color="#66E5484D" />
+                </shape>
+            </item>
+            <item>
+                <shape android:shape="oval">
+                    <solid android:color="#FFE5484D" />
+                </shape>
+            </item>
+        </selector>
+    </item>
+</layer-list>

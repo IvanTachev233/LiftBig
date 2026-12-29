@@ -7,6 +7,7 @@ import {
 import { Router, provideRouter } from '@angular/router';
 
 import { WorkoutListItemComponent } from './workout-list-item.component';
+import { SetClipsService } from '../../../core/set-clips.service';
 import { Workout } from '../../../core/workout.service';
 import { WeightUnitService } from '../../../core/weight-unit.service';
 import { environment } from '../../../../environments/environment';
@@ -248,6 +249,45 @@ describe('WorkoutListItemComponent', () => {
       expect(sheetSpy.confirm.calls.mostRecent().args[0].warning).toBe(
         'Includes your Bench Press PR · 264.6 lb',
       );
+    });
+
+    describe('with videos of its sets on this phone', () => {
+      let videos: jasmine.Spy;
+      const message = () => sheetSpy.confirm.calls.mostRecent().args[0].message;
+
+      beforeEach(() => {
+        videos = spyOn(TestBed.inject(SetClipsService), 'countForWorkout');
+        videos.withArgs(workout.id).and.returnValue(2);
+      });
+
+      it('asks first even when nothing is logged, and goes on only when confirmed', async () => {
+        const filmed = { ...workout, status: 'IN_PROGRESS' as const, exercises: [card('Squat', [set(null)])] };
+        showWorkout(filmed);
+        sheetSpy.confirm.and.resolveTo(false);
+        await component.requestDelete();
+        expect(sheetSpy.confirm).toHaveBeenCalledOnceWith(
+          jasmine.objectContaining({
+            title: 'Delete this workout?',
+            message: 'Its sets and their 2 videos will be deleted.',
+            confirmLabel: 'Delete workout',
+          }),
+        );
+        expect(requested).not.toHaveBeenCalled();
+
+        videos.withArgs(workout.id).and.returnValue(1);
+        sheetSpy.confirm.and.resolveTo(true);
+        await component.requestDelete();
+        expect(message()).toBe('Its sets and their video will be deleted.');
+        expect(requested).toHaveBeenCalledOnceWith(filmed);
+      });
+
+      it('names them beside the history and lift records of a logged workout', async () => {
+        showWorkout({ ...workout, status: 'COMPLETED' });
+        await component.requestDelete();
+        expect(message()).toBe(
+          'Its sets will be removed from your history and lift records, and their 2 videos will be deleted.',
+        );
+      });
     });
 
     it('ignores a second Delete while the sheet is open', async () => {

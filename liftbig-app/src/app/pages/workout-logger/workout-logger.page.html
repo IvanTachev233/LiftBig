@@ -235,8 +235,9 @@
           >
             <span class="set-order num">{{ si + 1 }}</span>
             <span class="set-target">
-              <span class="set-plan">{{ set.reps }} × {{ weightLabel(set.weight) }}</span>
+              <span class="set-plan" [class.wraps]="canFilm">{{ set.reps }} × {{ weightLabel(set.weight) }}</span>
               <ng-container *ngTemplateOutlet="trophy; context: { $implicit: set }"></ng-container>
+              <ng-container *ngTemplateOutlet="film; context: { $implicit: set, card: card, setNumber: si + 1 }"></ng-container>
             </span>
             <ion-input
               type="number"
@@ -276,7 +277,12 @@
           }
         } @else {
           <!-- Swipe left to remove; a card keeps at least 1 set -->
-          <ion-item-sliding [disabled]="card.sets.length <= 1">
+          <app-swipe-delete-row
+            text="Remove"
+            [label]="'Remove set ' + (si + 1)"
+            [disabled]="card.sets.length <= 1"
+            (delete)="removeSet(set)"
+          >
             <ion-item lines="none" class="set-item">
               <div
                 class="set-grid set-row"
@@ -287,6 +293,7 @@
                 <span class="set-order num">{{ si + 1 }}</span>
                 <span class="set-target">
                   <ng-container *ngTemplateOutlet="trophy; context: { $implicit: set }"></ng-container>
+                  <ng-container *ngTemplateOutlet="film; context: { $implicit: set, card: card, setNumber: si + 1 }"></ng-container>
                 </span>
                 <ion-input
                   type="number"
@@ -316,17 +323,7 @@
                 </ion-button>
               </div>
             </ion-item>
-            <ion-item-options side="end">
-              <ion-item-option
-                color="danger"
-                [attr.aria-label]="'Remove set ' + (si + 1)"
-                [disabled]="card.sets.length <= 1"
-                (click)="removeSet(set)"
-              >
-                Remove
-              </ion-item-option>
-            </ion-item-options>
-          </ion-item-sliding>
+          </app-swipe-delete-row>
         }
       }
 
@@ -338,10 +335,12 @@
           </button>
         </div>
       } @else {
-        <!-- The first set: enter its weight and reps, then tick to log it -->
+        <!-- The first set: enter its weight and reps, then tick to log it. It can be filmed without them -->
         <div class="set-grid add-set-row new-set-row active">
           <span class="set-order num">1</span>
-          <span class="set-target"></span>
+          <span class="set-target">
+            <ng-container *ngTemplateOutlet="film; context: { card: card, setNumber: 1 }"></ng-container>
+          </span>
           <ion-input
             type="number"
             inputmode="decimal"
@@ -377,6 +376,21 @@
         <span class="pb-trophy" role="img" aria-label="Personal best">
           <ion-icon name="trophy" color="warning" aria-hidden="true"></ion-icon>
         </span>
+      }
+    </ng-template>
+
+    <!-- Films the set, or the card's first one, not added yet; filled in once it has a video -->
+    <ng-template #film let-set let-card="card" let-setNumber="setNumber">
+      @if (canFilm) {
+        <button
+          type="button"
+          class="film-btn"
+          [class.filmed]="hasClip(set)"
+          [attr.aria-label]="filmLabel(card, set, setNumber)"
+          (click)="filmSet(card, set, setNumber)"
+        >
+          <ion-icon [name]="hasClip(set) ? 'videocam' : 'videocam-outline'" aria-hidden="true"></ion-icon>
+        </button>
       }
     </ng-template>
 

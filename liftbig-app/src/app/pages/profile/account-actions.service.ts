@@ -1,8 +1,10 @@
 import { Injectable, inject } from '@angular/core';
 import { AlertController, ToastController } from '@ionic/angular';
 import { AuthService } from '../../core/auth.service';
+import { FeatureFlagsService } from '../../core/feature-flags.service';
 import { OutboxService } from '../../core/outbox.service';
 import { ReadCacheService } from '../../core/read-cache.service';
+import { SetClipsService } from '../../core/set-clips.service';
 import { WorkoutCopyService } from '../../core/workout-copy.service';
 import { BottomSheetService } from '../../shared/ui/bottom-sheet.service';
 import { DeleteAccountSheetComponent } from './delete-account-sheet.component';
@@ -20,6 +22,8 @@ export class AccountActionsService {
   private copies = inject(WorkoutCopyService);
   private cache = inject(ReadCacheService);
   private bottomSheet = inject(BottomSheetService);
+  private clips = inject(SetClipsService);
+  private flags = inject(FeatureFlagsService);
 
   /** With changes still waiting on this phone, asks first */
   logout() {
@@ -46,6 +50,8 @@ export class AccountActionsService {
       void this.outbox.forget(user.id);
       void this.copies.forget(user.id);
       void this.cache.forget(user.id);
+      void this.clips.forget(user.id);
+      void this.flags.forget(user.id);
     }
     this.authService.logout();
     const toast = await this.toastController.create({ message: 'Account deleted', duration: 2500, color: 'success' });
