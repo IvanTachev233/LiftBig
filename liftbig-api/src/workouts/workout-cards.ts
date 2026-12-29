@@ -309,6 +309,17 @@ function definedResults(set: SetInput): Partial<WorkoutSet> {
   return results;
 }
 
+// The stored sets a body leaves out, which saveCardsInPlace deletes.
+export function removedSetIdsOf(
+  existing: WorkoutExercise[],
+  cards: CardInput[],
+): string[] {
+  const kept = new Set(cards.flatMap((card) => card.sets.map((set) => set.id)));
+  return existing
+    .flatMap((card) => card.sets.map((set) => set.id))
+    .filter((id) => !kept.has(id));
+}
+
 // Updates kept cards and sets by id, creates the others (under the client
 // id when one is sent) and deletes rows left out. Ids must have passed
 // assertOwnIds and, for new ones, assertNewIdsUnused.
@@ -346,7 +357,6 @@ export async function saveCardsInPlace(
     }
   }
 
-  const keptSetIds = new Set<string>();
   for (const [i, card] of cards.entries()) {
     for (const [j, set] of card.sets.entries()) {
       const planned: Partial<WorkoutSet> = {
@@ -364,7 +374,6 @@ export async function saveCardsInPlace(
           { id: set.id },
           { ...planned, ...results },
         );
-        keptSetIds.add(set.id);
       } else {
         await manager.insert(WorkoutSet, {
           id: set.id,
@@ -381,9 +390,7 @@ export async function saveCardsInPlace(
 
   // Kept sets already sit on their new card, so deleting a card only
   // cascades to sets that were left out.
-  const removedSetIds = existing
-    .flatMap((card) => card.sets.map((set) => set.id))
-    .filter((id) => !keptSetIds.has(id));
+  const removedSetIds = removedSetIdsOf(existing, cards);
   if (removedSetIds.length > 0) {
     await manager.delete(WorkoutSet, removedSetIds);
   }

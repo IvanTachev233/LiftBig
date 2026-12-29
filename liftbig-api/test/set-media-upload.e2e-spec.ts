@@ -1,4 +1,4 @@
-import { INestApplication, Logger } from '@nestjs/common';
+import { HttpException, INestApplication, Logger } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
@@ -10,7 +10,9 @@ import {
   ProgramEnrollmentStatus,
 } from '../src/programs/entities/program-enrollment.entity';
 import { ProgramTemplate } from '../src/programs/entities/program-template.entity';
+import { CreateSetMediaDto } from '../src/set-media/dto/create-set-media.dto';
 import { SetMedia } from '../src/set-media/set-media.entity';
+import { SetMediaService } from '../src/set-media/set-media.service';
 import { VisionSubject } from '../src/set-media/vision-subject.entity';
 import { Exercise } from '../src/workouts/entities/exercise.entity';
 import { WorkoutExercise } from '../src/workouts/entities/workout-exercise.entity';
@@ -36,9 +38,10 @@ const CLIP = {
 };
 const OTHER_CLIP = { ...CLIP, recordedAt: '2026-12-28T10:20:00.000Z' };
 
-// L1a: a set's video is announced to Vision and the app gets the upload URL.
-// See notes/spec.md § Tier 3 Vision pilot. Vision is a stub over real HTTP.
-describe('POST /sets/:id/media (e2e)', () => {
+// L1a: a set's video is announced to Vision. Its endpoint is gone (ADR 0040),
+// so these call the service, which VB5 uses to analyse an uploaded video.
+// Vision is a stub over real HTTP.
+describe('SetMediaService (e2e)', () => {
   const vision = new FakeVision();
   let app: INestApplication<App>;
   let dataSource: DataSource;
@@ -47,11 +50,33 @@ describe('POST /sets/:id/media (e2e)', () => {
 
   const media = () => dataSource.getRepository(SetMedia);
 
-  const post = (who: E2eUser, setId: string, clip: object = CLIP) =>
-    request(app.getHttpServer())
-      .post(`/sets/${setId}/media`)
-      .set('Authorization', `Bearer ${who.token}`)
-      .send(clip);
+  // The answer an endpoint would give: 201 with an upload, 200 without one,
+  // or the status and body of the service's refusal
+  const post = (who: E2eUser, setId: string, clip: object = CLIP) => {
+    const answer = app
+      .get(SetMediaService)
+      .create(who.id, setId, clip as CreateSetMediaDto)
+      .then(
+        (media) => ({
+          status: media.upload ? 201 : 200,
+          body: media as object,
+        }),
+        (error: unknown) => {
+          if (!(error instanceof HttpException)) throw error;
+          return {
+            status: error.getStatus(),
+            body: error.getResponse() as object,
+          };
+        },
+      );
+    return Object.assign(answer, {
+      expect: async (status: number) => {
+        const response = await answer;
+        expect(response.status).toBe(status);
+        return response;
+      },
+    });
+  };
 
   const bodyOf = (response: { body: unknown }) => response.body as MediaBody;
 
@@ -137,27 +162,6 @@ describe('POST /sets/:id/media (e2e)', () => {
   });
 
   describe('who can use it', () => {
-    it('answers 401 without a token', async () => {
-      const { id } = await addSet(user.id);
-      await request(app.getHttpServer())
-        .post(`/sets/${id}/media`)
-        .send(CLIP)
-        .expect(401);
-      await expectNothingSent(id);
-    });
-
-    it('answers 403 with the flag off, whatever the request holds', async () => {
-      const noRow = await registerAndLogin(app);
-      const off = await registerAndLogin(app);
-      await setFlag(off.id, false);
-      for (const lifter of [noRow, off]) {
-        const { id } = await addSet(lifter.id);
-        await post(lifter, id).expect(403);
-        await post(lifter, id, {}).expect(403);
-        await expectNothingSent(id);
-      }
-    });
-
     it("answers 404 for another user's set, also to their coach", async () => {
       const lifter = await registerAndLogin(app);
       const coach = await registerAndLogin(app, 'COACH');
@@ -172,9 +176,8 @@ describe('POST /sets/:id/media (e2e)', () => {
       await expectNothingSent(id);
     });
 
-    it('answers 404 for a set that does not exist, 400 for no id', async () => {
+    it('answers 404 for a set that does not exist', async () => {
       await post(user, '7d3f1c52-0d0c-4d52-9a35-0f6f5f1f0f11').expect(404);
-      await post(user, 'not-an-id').expect(400);
       expect(vision.requests).toEqual([]);
     });
   });
@@ -215,7 +218,7 @@ describe('POST /sets/:id/media (e2e)', () => {
         .getRepository(VisionSubject)
         .findOneByOrFail({ userId: user.id });
 
-      const shown = JSON.stringify([response.headers, response.body]);
+      const shown = JSON.stringify(response.body);
       expect(shown).not.toContain(vision.apiKey);
       expect(shown).not.toContain(subjectId);
     });
@@ -375,35 +378,6 @@ describe('POST /sets/:id/media (e2e)', () => {
         expect.objectContaining({ lift: 'other' }),
       ]);
     });
-  });
-
-  it.each([
-    ['no length', { durationMs: 0 }],
-    ['more than 60 seconds', { durationMs: 60001 }],
-    ['a broken length', { durationMs: 9400.5 }],
-    ['an empty file', { sizeBytes: 0 }],
-    ['more than 200 MiB', { sizeBytes: 209715201 }],
-    ['another file type', { contentType: 'video/webm' }],
-    ['no recording time', { recordedAt: undefined }],
-    ['a broken recording time', { recordedAt: 'yesterday' }],
-    ['a week date', { recordedAt: '2026-W53-1' }],
-    ['a time without a zone', { recordedAt: '2026-12-28T10:14:03' }],
-    ['a leap second', { recordedAt: '2026-12-28T23:59:60Z' }],
-    ['a very long device name', { sourceDevice: 'x'.repeat(101) }],
-  ])('answers 400 to %s', async (_, wrong) => {
-    const { id } = await addSet(user.id);
-    await post(user, id, { ...CLIP, ...wrong }).expect(400);
-    await expectNothingSent(id);
-  });
-
-  it('takes a clip of exactly 60 seconds and 200 MiB, device unknown', async () => {
-    const { id } = await addSet(user.id);
-    await post(user, id, {
-      ...CLIP,
-      durationMs: 60000,
-      sizeBytes: 209715200,
-      sourceDevice: undefined,
-    }).expect(201);
   });
 
   describe('asking again for the same clip', () => {

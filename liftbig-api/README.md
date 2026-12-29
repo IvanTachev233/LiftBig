@@ -60,7 +60,8 @@ Other scripts: `npm run start` (no watch), `npm run start:debug`, `npm run build
 | `EXERCISE_MEDIA_BASE_URL` | unset | `https` URL of the public demo media bucket, e.g. `https://storage.googleapis.com/liftbigapi-media` (ADR 0026). The API sends a global exercise's `videoKey` / `imageKey` as `<this URL>/<key>` in `videoUrl` / `imageUrl`. Unset (or not `https`): keys give no media, and each start logs one warning if the exercise file has keys |
 | `GITHUB_FEEDBACK_TOKEN` | unset (Secret Manager) | Fine-grained GitHub token, Issues read/write on one repository only. Unset: the issue's GitHub status is `disabled` and no GitHub call is made |
 | `GITHUB_FEEDBACK_REPO` | unset | `owner/repo` bug reports file an issue in, e.g. `IvanTachev233/LiftBig-Feedback` |
-| `VISION_API_URL` | unset | `https` address of the Vision API, which analyses set videos ([Set videos](#set-videos-vision)). Unset, or without the key: `POST /sets/:id/media` answers 503 and Vision is never called. Anything but `https` (or a local address) stops the API at startup |
+| `SET_VIDEO_BUCKET` | unset | Private Cloud Storage bucket for users' set videos ([Set videos](#set-videos)); OpenTofu makes it (`infra/modules/video-bucket`). Unset (local runs, CI): the API starts, and uploading or playing a video answers 503 |
+| `VISION_API_URL` | unset | `https` address of the Vision API, which analyses set videos ([Analysis](#analysis-vision)). Unset, or without the key: Vision is never called. Anything but `https` (or a local address) stops the API at startup |
 | `VISION_API_KEY` | unset (Secret Manager) | LiftBig's tenant key for Vision, one per environment. Only the API uses it; no answer or log contains it. With `VISION_API_URL` set, a key with a space, a line break or a non-ASCII character inside it stops the API at startup |
 
 Locally, every variable above can live in a `.env` file in this folder: `src/config/database.config.ts` loads it when it exists (it runs before `@nestjs/config`), and variables already set in the shell, Docker or Cloud Run win over it. That covers `npm run start:dev`, the tests and the migration commands. `.env` is gitignored; [`.env.example`](.env.example) is the committed reference. Never put `DATABASE_URL` or other production values in it.
@@ -76,9 +77,21 @@ npm run lint        # ESLint with --fix: it rewrites files
 npm run format      # Prettier
 ```
 
-### Set videos (Vision)
+### Set videos
 
-`POST /sets/:id/media` announces the video of a logged set to Vision and returns the URL the phone uploads it to. Any exercise can have a video, but Vision only analyses some lifts (today the squat); for the others the video is stored and each analysis comes back `lift_not_supported`. It needs the `vision` flag. The client's types are generated from Vision's contract, of which `contracts/vision-v1.yaml` is a copy. To move to a newer contract, replace that file and run:
+A user with the `vision` flag can upload the videos of their sets to LiftBig's private bucket, and only they can list, play and delete them (`src/videos`):
+
+- `POST /videos` stores the video and returns a resumable upload session; the phone sends the file straight to Cloud Storage. Repeating it is safe: the same session, a new one after 24 hours, or `200` without one once the file has arrived.
+- `POST /videos/:id/confirm` counts the video once the whole file is in the bucket.
+- `GET /videos` lists the uploaded ones, newest first; `GET /videos/:id/playback` gives a link for 15 minutes; `DELETE /videos/:id` deletes.
+
+A video goes when its user deletes it, its set, its workout or their account. When the set goes in another way (an abandoned program, a coach's change) the video stays without a set. New code that deletes sets or users for a user has to call `VideoDeletionService` first. It ends the video's upload, keeps its object key in `video_deletion` and repeats the file's deletion, at startup and every 6 hours, until no file can arrive any more. Session and playback links work without signing in: never log or store them elsewhere.
+
+The e2e tests use a stub (`test/fake-video-storage.ts`), so they need no bucket.
+
+### Analysis (Vision)
+
+`SetMediaService` creates a set's analysis job at Vision. No endpoint uses it at the moment. Vision only analyses some lifts (today the squat); for the others each analysis comes back `lift_not_supported`. The client's types are generated from Vision's contract, of which `contracts/vision-v1.yaml` is a copy. To move to a newer contract, replace that file and run:
 
 ```bash
 npm run vision:generate
@@ -236,7 +249,7 @@ Do this — the whole numbered list above, including this step — before the br
 
 ### Deploy
 
-The script reads `GCP_PROJECT_ID`, `MAIL_FROM`, `CORS_ORIGINS`, `PRIVACY_OPERATOR_NAME`, `PRIVACY_CONTACT_EMAIL` and, when present, `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `BUG_REPORT_BUCKET`, `BUG_REPORTS_ENABLED`, `GITHUB_FEEDBACK_REPO`, `EXERCISE_MEDIA_BASE_URL` and `VISION_API_URL` from the API's `.env` (`--env-file PATH` for another file); it reads only those keys, never the file's secrets. Values already in the environment win:
+The script reads `GCP_PROJECT_ID`, `MAIL_FROM`, `CORS_ORIGINS`, `PRIVACY_OPERATOR_NAME`, `PRIVACY_CONTACT_EMAIL` and, when present, `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `BUG_REPORT_BUCKET`, `BUG_REPORTS_ENABLED`, `GITHUB_FEEDBACK_REPO`, `EXERCISE_MEDIA_BASE_URL`, `SET_VIDEO_BUCKET` and `VISION_API_URL` from the API's `.env` (`--env-file PATH` for another file); it reads only those keys, never the file's secrets. Values already in the environment win:
 
 ```bash
 # .env (gitignored)
@@ -274,7 +287,8 @@ scripts/deploy.sh --image "$IMAGE"
 | `BUG_REPORT_BUCKET` | env var | optional | Screenshot bucket; unset or empty removes it, so screenshots aren't stored |
 | `BUG_REPORTS_ENABLED` | env var | optional, `false` or unset | `false` turns `POST /bug-reports` off; unset or empty removes it, which means on |
 | `GITHUB_FEEDBACK_REPO` | env var | optional | `owner/repo` bug reports file an issue in; unset or empty removes it |
-| `VISION_API_URL` | env var | optional | Address of the Vision API. Set: the service also gets the secret `VISION_API_KEY`, so add its first version before. Unset or empty removes both, and set videos can't be uploaded |
+| `SET_VIDEO_BUCKET` | env var | optional | Private bucket for set videos; unset or empty removes it, and they can't be uploaded or played |
+| `VISION_API_URL` | env var | optional | Address of the Vision API. Set: the service also gets the secret `VISION_API_KEY`, so add its first version before. Unset or empty removes both |
 | `EXERCISE_MEDIA_BASE_URL` | env var | optional | Demo media bucket URL (`https://storage.googleapis.com/<project-id>-media`); unset or empty removes it, so exercise demos aren't shown. The pipeline takes the Actions variable of the same name |
 | `NODE_ENV`, `TYPEORM_SYNC`, `RUN_MIGRATIONS`, `BACKFILL_PBS` | env var | `production`, `false`, `true`, `false` | Set by the script |
 | `DATABASE_URL` | secret | Secret Manager `DATABASE_URL:latest` | Neon connection URL |

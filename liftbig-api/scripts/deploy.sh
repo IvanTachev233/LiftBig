@@ -23,7 +23,7 @@ OMITTABLE_SECRETS=(MAIL_PROVIDER_KEY GITHUB_FEEDBACK_TOKEN)
 # Must be set; CORS_ORIGINS may be set to an empty string for "none".
 REQUIRED=(GCP_PROJECT_ID MAIL_FROM CORS_ORIGINS PRIVACY_OPERATOR_NAME PRIVACY_CONTACT_EMAIL)
 # May be unset or empty: the deploy then removes it from the service.
-OPTIONAL=(SENTRY_DSN SENTRY_ENVIRONMENT BUG_REPORT_BUCKET BUG_REPORTS_ENABLED GITHUB_FEEDBACK_REPO EXERCISE_MEDIA_BASE_URL VISION_API_URL)
+OPTIONAL=(SENTRY_DSN SENTRY_ENVIRONMENT BUG_REPORT_BUCKET BUG_REPORTS_ENABLED GITHUB_FEEDBACK_REPO EXERCISE_MEDIA_BASE_URL SET_VIDEO_BUCKET VISION_API_URL)
 # Separates env vars on the gcloud command line (`gcloud topic escaping`), so
 # values may contain commas, e.g. CORS_ORIGINS.
 D=';;'
@@ -79,10 +79,13 @@ Env vars (optional):
                          https://storage.googleapis.com/<project>-media
                          unset or empty removes it, so exercise
                          demos aren't shown
+  SET_VIDEO_BUCKET       Private Cloud Storage bucket for users' set videos
+                         (OpenTofu makes it: infra/modules/video-bucket);
+                         unset or empty removes it, so videos can't be
+                         uploaded or played (503)
   VISION_API_URL         https address of the Vision API; the service then also
                          gets the secret VISION_API_KEY, which needs a version
-                         first. Unset or empty removes both, so set videos
-                         can't be uploaded (503)
+                         first. Unset or empty removes both
 
 Secrets (Secret Manager, latest version): DATABASE_URL, JWT_SECRET,
 MAIL_PROVIDER_KEY, GITHUB_FEEDBACK_TOKEN, less those in OMIT_SECRETS, and
@@ -279,6 +282,10 @@ EXERCISE_MEDIA_BASE_URL=${EXERCISE_MEDIA_BASE_URL:-}
 media_url_re='^https://[^/;[:space:]]+(/[^;[:space:]]*)?$'
 [ -z "$EXERCISE_MEDIA_BASE_URL" ] || [[ "$EXERCISE_MEDIA_BASE_URL" =~ $media_url_re ]] ||
   die "EXERCISE_MEDIA_BASE_URL must be an https URL or empty: $EXERCISE_MEDIA_BASE_URL"
+# Set videos (ADR 0040): unset means they can't be uploaded or played.
+SET_VIDEO_BUCKET=${SET_VIDEO_BUCKET:-}
+[ -z "$SET_VIDEO_BUCKET" ] || [[ "$SET_VIDEO_BUCKET" =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] ||
+  die "SET_VIDEO_BUCKET must be a bucket name (no gs://) or empty: $SET_VIDEO_BUCKET"
 # Vision (T3): the address and the key come together or not at all, so an
 # environment without Vision needs no version of the secret.
 VISION_API_URL=${VISION_API_URL:-}
@@ -348,6 +355,12 @@ if [ -n "$EXERCISE_MEDIA_BASE_URL" ]; then
   env_vars+="${D}EXERCISE_MEDIA_BASE_URL=$EXERCISE_MEDIA_BASE_URL"
 else
   removed_vars+=",EXERCISE_MEDIA_BASE_URL"
+fi
+# Without a bucket, set videos are off.
+if [ -n "$SET_VIDEO_BUCKET" ]; then
+  env_vars+="${D}SET_VIDEO_BUCKET=$SET_VIDEO_BUCKET"
+else
+  removed_vars+=",SET_VIDEO_BUCKET"
 fi
 # A new revision gets traffic only once /health answers 2xx (the database is
 # reachable). Migrations run before the port opens and Neon may be waking up,

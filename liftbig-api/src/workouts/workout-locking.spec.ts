@@ -11,6 +11,8 @@ import { CoachCardInput } from './dto/coach-workout.dto';
 import { lockWorkout } from './workout-cards';
 import { programEntities } from '../programs/entities';
 import { LiftRecordsService } from '../lifts/lift-records.service';
+import { VideoDeletionService } from '../videos/video-deletion.service';
+import { videoDeletionStub } from '../../test/fake-workout-db';
 import { RepMaxEntry } from '../lifts/entities/rep-max-entry.entity';
 import { UserBestLift } from '../lifts/entities/user-best-lift.entity';
 
@@ -62,6 +64,7 @@ describeDb('workout writes on Postgres', () => {
       ds.getRepository(Workout),
       ds.getRepository(Exercise),
       lifts,
+      videoDeletionStub() as unknown as VideoDeletionService,
     );
     coachWorkouts = new CoachWorkoutsService(
       ds.getRepository(Workout),

@@ -328,3 +328,11 @@ export function liftRecordsStub() {
     recomputeAfterDelete: jest.fn(() => Promise.resolve()),
   };
 }
+
+// VideoDeletionService for specs without set videos
+export function videoDeletionStub() {
+  return {
+    removeOfSets: jest.fn(() => Promise.resolve([])),
+    deleteFiles: jest.fn(() => Promise.resolve()),
+  };
+}
