@@ -23,7 +23,7 @@ OMITTABLE_SECRETS=(MAIL_PROVIDER_KEY GITHUB_FEEDBACK_TOKEN)
 # Must be set; CORS_ORIGINS may be set to an empty string for "none".
 REQUIRED=(GCP_PROJECT_ID MAIL_FROM CORS_ORIGINS PRIVACY_OPERATOR_NAME PRIVACY_CONTACT_EMAIL)
 # May be unset or empty: the deploy then removes it from the service.
-OPTIONAL=(SENTRY_DSN SENTRY_ENVIRONMENT BUG_REPORT_BUCKET BUG_REPORTS_ENABLED GITHUB_FEEDBACK_REPO EXERCISE_MEDIA_BASE_URL)
+OPTIONAL=(SENTRY_DSN SENTRY_ENVIRONMENT BUG_REPORT_BUCKET BUG_REPORTS_ENABLED GITHUB_FEEDBACK_REPO EXERCISE_MEDIA_BASE_URL VISION_API_URL)
 # Separates env vars on the gcloud command line (`gcloud topic escaping`), so
 # values may contain commas, e.g. CORS_ORIGINS.
 D=';;'
@@ -79,9 +79,14 @@ Env vars (optional):
                          https://storage.googleapis.com/<project>-media
                          unset or empty removes it, so exercise
                          demos aren't shown
+  VISION_API_URL         https address of the Vision API; the service then also
+                         gets the secret VISION_API_KEY, which needs a version
+                         first. Unset or empty removes both, so set videos
+                         can't be uploaded (503)
 
 Secrets (Secret Manager, latest version): DATABASE_URL, JWT_SECRET,
-MAIL_PROVIDER_KEY, GITHUB_FEEDBACK_TOKEN, less those in OMIT_SECRETS. The
+MAIL_PROVIDER_KEY, GITHUB_FEEDBACK_TOKEN, less those in OMIT_SECRETS, and
+VISION_API_KEY when VISION_API_URL is set. The
 runtime service account reads them; GITHUB_FEEDBACK_TOKEN needs a version added
 (scripts/gcp-setup.sh only creates the slot) before this script is run.
 IMAGE and OMIT_SECRETS are never read from the env file.
@@ -274,6 +279,11 @@ EXERCISE_MEDIA_BASE_URL=${EXERCISE_MEDIA_BASE_URL:-}
 media_url_re='^https://[^/;[:space:]]+(/[^;[:space:]]*)?$'
 [ -z "$EXERCISE_MEDIA_BASE_URL" ] || [[ "$EXERCISE_MEDIA_BASE_URL" =~ $media_url_re ]] ||
   die "EXERCISE_MEDIA_BASE_URL must be an https URL or empty: $EXERCISE_MEDIA_BASE_URL"
+# Vision (T3): the address and the key come together or not at all, so an
+# environment without Vision needs no version of the secret.
+VISION_API_URL=${VISION_API_URL:-}
+[ -z "$VISION_API_URL" ] || [[ "$VISION_API_URL" =~ $media_url_re ]] ||
+  die "VISION_API_URL must be an https URL or empty: $VISION_API_URL"
 # Sentry's own rules for an environment name: no spaces or slashes, at most 64
 # characters, not "None". Unset means production reports as production.
 SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-}
@@ -297,7 +307,13 @@ for name in "${SECRETS[@]}"; do
   secret_refs+="${secret_refs:+,}$name=$name:latest"
 done
 secret_names="$(IFS=,; echo "${SECRETS[*]}")"
-removed_vars=$secret_names
+removed_vars="$secret_names,VISION_API_KEY"
+if [ -n "$VISION_API_URL" ]; then
+  env_vars+="${D}VISION_API_URL=$VISION_API_URL"
+  secret_refs+=",VISION_API_KEY=VISION_API_KEY:latest"
+else
+  removed_vars+=",VISION_API_URL"
+fi
 # Without a DSN the API sends no error reports; removing it turns off a
 # service that had one.
 if [ -n "$SENTRY_DSN" ]; then
