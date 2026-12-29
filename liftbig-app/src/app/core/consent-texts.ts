@@ -4,7 +4,7 @@ import { OptionalPurpose } from './agreements.service';
 // new version in CONSENT_TEXT_VERSIONS
 
 export const HEALTH_DATA_STATEMENT =
-  'I agree that LiftBig stores and uses my training data, such as workouts, lifts and notes, ' +
+  'I agree that LiftBig stores and uses my training data, such as workouts, lifts, notes and the videos I upload, ' +
   'to run the app and to show it to a coach I link to. This data can say something about my health.';
 
 export const OPTIONAL_CONSENT_TEXTS: Record<OptionalPurpose, { title: string; text: string }> = {
@@ -12,7 +12,7 @@ export const OPTIONAL_CONSENT_TEXTS: Record<OptionalPurpose, { title: string; te
     title: 'Help improve lift analysis',
     text:
       "When you upload videos, LiftBig may use them, and what's measured from them, to train and improve " +
-      "its lift analysis. Video isn't in the app yet; this applies once it is.",
+      'its lift analysis.',
   },
   product_emails: {
     title: 'News and offers by email',

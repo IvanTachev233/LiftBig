@@ -441,6 +441,25 @@ describe('Agreements (e2e)', () => {
       expect((res.body as Payload).needsAcceptance).toEqual([]);
     });
 
+    it('asks again for the training data consent given to the 2026-10-21 text (before it named videos)', async () => {
+      const user = await createExistingUser(app);
+      await accept(user, SIGN_UP_AGREEMENT).expect(200);
+      await dataSource
+        .getRepository(ConsentEvent)
+        .update({ userId: user.id }, { textVersion: '2026-10-21' });
+
+      expect(
+        ((await getMe(user).expect(200)).body as Payload).needsAcceptance,
+      ).toEqual(['health_data']);
+      await accept(user, {
+        consents: { health_data: { granted: true, textVersion: '2026-10-21' } },
+      }).expect(400);
+      const res = await accept(user, {
+        consents: { health_data: healthData },
+      }).expect(200);
+      expect((res.body as Payload).needsAcceptance).toEqual([]);
+    });
+
     it.each([
       ['an old Terms version', { acceptTerms: { terms: '2026-01-01' } }],
       [

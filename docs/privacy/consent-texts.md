@@ -1,13 +1,13 @@
 # Sign-up, acceptance and consent texts (LB-32)
 
-UI texts for G1b, and the consent wording versions G1a stores in `consent_event.textVersion`. Status: **approved by Ivan Tachev, 2026-10-21**. When a consent text changes, its version changes; the old version stays here so stored events can be matched to the words the user saw.
+UI texts for G1b, and the consent wording versions G1a stores in `consent_event.textVersion`. Status: **approved by Ivan Tachev, 2026-10-21**; the `2026-12-29` wordings of `health_data` and `video_training` **approved by Ivan Tachev, 2026-12-29**. When a consent text changes, its version changes; the old version stays here so stored events can be matched to the words the user saw.
 
 ## Purposes
 
 | Purpose | Required | Default | Text version | Lawful basis |
 | --- | --- | --- | --- | --- |
-| `health_data` | Yes, to create or keep an account | Unticked | `2026-10-21` | UK GDPR Art. 9(2)(a) explicit consent (Art. 6 basis stays contract) |
-| `video_training` | No | Off | `2026-10-21` | Art. 6(1)(a) consent |
+| `health_data` | Yes, to create or keep an account | Unticked | `2026-12-29` | UK GDPR Art. 9(2)(a) explicit consent (Art. 6 basis stays contract) |
+| `video_training` | No | Off | `2026-12-29` | Art. 6(1)(a) consent |
 | `product_emails` | No | Off | `2026-10-21` | Art. 6(1)(a) consent; PECR reg. 22 for marketing email |
 
 `health_data` follows the health data answer in `records-of-processing.md` § Health data check (yes, Ivan, 2026-10-21).
@@ -20,14 +20,14 @@ Below the password field, before the Sign up button. Links open `/terms` and `/p
 
 > ☐ I'm 18 or older and agree to the [Terms of Use]. I've read the [Privacy Policy].
 
-> ☐ I agree that LiftBig stores and uses my training data, such as workouts, lifts and notes, to run the app and to show it to a coach I link to. This data can say something about my health.
+> ☐ I agree that LiftBig stores and uses my training data, such as workouts, lifts, notes and the videos I upload, to run the app and to show it to a coach I link to. This data can say something about my health.
 
 Sign up stays disabled until both are ticked. Hint under the button while disabled: "Tick both boxes to continue."
 
 **Optional, off** (heading "Optional", toggles):
 
 > **Help improve lift analysis**
-> When you upload videos, LiftBig may use them, and what's measured from them, to train and improve its lift analysis. Video isn't in the app yet; this applies once it is.
+> When you upload videos, LiftBig may use them, and what's measured from them, to train and improve its lift analysis.
 
 > **News and offers by email**
 > Occasional emails about LiftBig. Unsubscribe any time.
@@ -82,4 +82,10 @@ Toasts after a toggle is saved: "Video training turned on." / "Video training tu
 
 ## Version history
 
-- `2026-10-21`: first versions of all three purposes, approved by Ivan Tachev on 2026-10-21.
+- `2026-12-29`: new wordings of `health_data` and `video_training`, to match privacy policy version `2026-12-29`, which covers uploading and analysing videos of sets. Approved by Ivan Tachev on 2026-12-29. `product_emails` stays at `2026-10-21`.
+  - `health_data` names videos, because the policy relies on this consent for them. Every existing user is asked to tick it again.
+  - `video_training` no longer says that video isn't in the app yet. A choice made with the `2026-10-21` text stays in force; users aren't asked again.
+  - The API refuses the earlier versions, so the API and the app build with these texts are released together.
+- `2026-10-21`: first versions of all three purposes, approved by Ivan Tachev on 2026-10-21. The two wordings since replaced:
+  - `health_data`: "I agree that LiftBig stores and uses my training data, such as workouts, lifts and notes, to run the app and to show it to a coach I link to. This data can say something about my health."
+  - `video_training`: "When you upload videos, LiftBig may use them, and what's measured from them, to train and improve its lift analysis. Video isn't in the app yet; this applies once it is."

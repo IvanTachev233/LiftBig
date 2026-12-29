@@ -23,8 +23,8 @@ export const DOCUMENT_VERSIONS: Record<PolicyDocument, string> = {
 };
 
 export const CONSENT_TEXT_VERSIONS: Record<ConsentPurpose, string> = {
-  [ConsentPurpose.HEALTH_DATA]: '2026-10-21',
-  [ConsentPurpose.VIDEO_TRAINING]: '2026-10-21',
+  [ConsentPurpose.HEALTH_DATA]: '2026-12-29',
+  [ConsentPurpose.VIDEO_TRAINING]: '2026-12-29',
   [ConsentPurpose.PRODUCT_EMAILS]: '2026-10-21',
 };
 
