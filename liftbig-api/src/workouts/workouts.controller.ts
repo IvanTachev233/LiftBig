@@ -116,6 +116,20 @@ export class WorkoutsController {
     return this.workoutsService.updateSetResult(id, setId, dto, req.user);
   }
 
+  @Delete(':id/sets/:setId')
+  @ApiOperation({
+    summary: 'Delete a set of an own workout',
+    description:
+      "Only a set the user added when the plan is a coach's or a program's (403)",
+  })
+  removeSet(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('setId', ParseUUIDPipe) setId: string,
+    @Request() req: AuthenticatedRequest,
+  ) {
+    return this.workoutsService.removeSet(id, setId, req.user);
+  }
+
   @Delete(':id')
   remove(
     @Param('id', ParseUUIDPipe) id: string,

@@ -142,6 +142,13 @@ describe('card entity metadata', () => {
     expect(notes?.type).toBe('varchar');
   });
 
+  it('marks sets the user added in a required boolean, false by default', () => {
+    const added = column(dataSource.getMetadata(WorkoutSet), 'addedByUser');
+    expect(added?.isNullable).toBe(false);
+    expect(added?.type).toBe('boolean');
+    expect(added?.default).toBe(false);
+  });
+
   it('drops isCompleted, weightMode and expectedWeight from workout_set', () => {
     const propertyNames = dataSource
       .getMetadata(WorkoutSet)

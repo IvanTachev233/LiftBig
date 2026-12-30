@@ -386,11 +386,12 @@ Done once before the Play production rollout (T1 A3d) and again after a change o
 
 ## Workout routes
 
-Every workout now carries `assignedById` and `assignedBy: { id, name } | null` (the assigning coach; null for a self-made workout). Exercises come back as cards sorted by card `order`, then set `order`. Each set is `{ id, reps, weight, order, made, actualReps, actualWeight, notes }`:
+Every workout now carries `assignedById` and `assignedBy: { id, name } | null` (the assigning coach; null for a self-made workout). Exercises come back as cards sorted by card `order`, then set `order`. Each set is `{ id, reps, weight, order, made, actualReps, actualWeight, notes, addedByUser }`:
 
 - `reps` and `weight` are the plan; `weight` may be null.
 - `made`: true = made, false = missed, null = not logged.
 - `actualReps` / `actualWeight`: null means "as planned".
+- `addedByUser`: true on a set the user added with `POST .../sets`. A coach's edit keeps it.
 
 Client and self routes (JWT; only the caller's own workouts, otherwise 404):
 
@@ -403,12 +404,13 @@ Client and self routes (JWT; only the caller's own workouts, otherwise 404):
 - `DELETE /workouts/:id`: self-made only; an assigned workout gets 403.
 - `POST /workouts/:id/cards/:cardId/sets`: adds a set (`reps`, optional `weight`, `made`, `actualReps`, `actualWeight`) to a card of an own workout. Returns 201 with the set.
 - `PATCH /workouts/:id/sets/:setId`: logs a result (`made`, `actualReps`, `actualWeight`). Planned fields (`reps`, `weight`, `notes`) get 400. The first result moves a PLANNED workout to IN_PROGRESS.
+- `DELETE /workouts/:id/sets/:setId`: deletes a set with its video, in any status. In an assigned or program workout only a set with `addedByUser`; a planned one gets 403. Returns `{ workoutPb: { hasPb, pbSetIds } }`; a workout or set that isn't there (any more) gets 404 with the `code` `WORKOUT_NOT_FOUND` or `SET_NOT_FOUND`, which the app counts as deleted.
 
 Coach routes (COACH role; the client must be the caller's client in the database right now, otherwise 403):
 
 - `GET /coach/clients/:clientId/workouts`: workouts the caller assigned to that client.
 - `POST /coach/clients/:clientId/workouts`: assigns a planned workout (`name`, `date`, optional `notes`, `exercises` with `sets: [{ reps, weight, notes, order }]`). It starts as PLANNED.
-- `GET /coach/workouts/:id`, `PUT /coach/workouts/:id`, `DELETE /coach/workouts/:id`: workouts the caller assigned (otherwise 404). PUT writes planned values only and updates cards and sets in place by `id`, so the client's results are kept, also when a set moves to another card. Ids not on this workout get 400. Sending `made`, `actualReps`, `actualWeight` or `status` gets 400.
+- `GET /coach/workouts/:id`, `PUT /coach/workouts/:id`, `DELETE /coach/workouts/:id`: workouts the caller assigned (otherwise 404). PUT writes planned values only and updates cards and sets in place by `id`, so the client's results are kept, also when a set moves to another card. A set that no longer exists (the client deleted it meanwhile) is left out; any other id not on this workout gets 400. Sending `made`, `actualReps`, `actualWeight` or `status` gets 400.
 
 Every write locks the workout row for its transaction, so concurrent coach and client saves don't overwrite each other.
 

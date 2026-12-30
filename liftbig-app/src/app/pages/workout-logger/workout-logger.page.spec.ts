@@ -2156,6 +2156,160 @@ describe('WorkoutLoggerPage', () => {
     });
   });
 
+  describe('removing an added set of a locked workout', () => {
+    const coach = { assignedById: 'coach1', assignedBy: { id: 'coach1', name: 'Kim' } };
+    const program = { source: 'program' as const, program: { enrollmentId: 'en1', name: 'Sample Program' } };
+
+    /** Squat with the planned s1 and s2 and the user's own s3 */
+    function loadLocked(extra: Partial<Workout> = coach, change: (squat: WorkoutCard) => void = () => undefined) {
+      const squat = card('c1', 'ex1', 'Back Squat', [5, 5, 3]);
+      squat.sets.forEach((s, i) => (s.id = `s${i + 1}`));
+      // An API without the field, one that says no, and an added set
+      squat.sets[1].addedByUser = false;
+      squat.sets[2].addedByUser = true;
+      change(squat);
+      createComponentWithNoId();
+      loadResponse({ ...workoutResponse('a50', [squat]), ...extra });
+    }
+
+    function removeButtons(): HTMLElement[] {
+      return Array.from(fixture.nativeElement.querySelectorAll('ion-item-option[aria-label^="Remove set"]'));
+    }
+
+    const labels = () => removeButtons().map((b) => b.getAttribute('aria-label'));
+    const ids = () => component.cards[0].sets.map((s) => s.id);
+    const removal = (setId: string) =>
+      httpTesting.expectOne((r) => r.method === 'DELETE' && r.url === `${workoutsUrl}/a50/sets/${setId}`);
+
+    for (const [label, extra] of [
+      ['coach', coach],
+      ['program', program],
+    ] as const) {
+      it(`${label}: only an added set can be swiped away, which sends its DELETE and no cards`, () => {
+        loadLocked(extra);
+        expect(labels()).toEqual(['Remove set 3']);
+        const button = removeButtons()[0];
+        expect(button.textContent!.trim()).toBe('Remove');
+
+        button.click();
+        fixture.detectChanges();
+        expect(ids()).toEqual(['s1', 's2']);
+        expect(confirmSpy.confirm).not.toHaveBeenCalled();
+        const request = removal('s3');
+        expect(request.request.body).toBeNull();
+        request.flush({ workoutPb: { hasPb: false, pbSetIds: [] } });
+        expect(toastControllerSpy.create).not.toHaveBeenCalled();
+      });
+    }
+
+    it('a planned set stays, also when removeSet is called on it', async () => {
+      loadLocked();
+      await component.removeSet(component.cards[0].sets[0]);
+      expect(ids()).toEqual(['s1', 's2', 's3']);
+      httpTesting.expectNone((r) => r.method === 'DELETE');
+    });
+
+    it('an added row shows what a planned one does: target, inputs, result, percent and notes', () => {
+      loadLocked(coach, (squat) =>
+        squat.sets.forEach((s) => Object.assign(s, { reps: 5, notes: 'Belt on', prescribedPercent: 70, made: null })),
+      );
+      const rows = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('.set-row'));
+      const shown = (row: HTMLElement) =>
+        [row, ...Array.from(row.querySelectorAll<HTMLElement>('*'))].map((e) => [e.tagName, e.className.replace(/ ?active/, '')]);
+      expect(rows[2].closest('ion-item.set-item')).not.toBeNull();
+      expect(rows[1].closest('ion-item')).toBeNull();
+      expect(shown(rows[2])).toEqual(shown(rows[1]));
+      expect(rows[2].querySelector('.set-plan')!.textContent).toBe('5 × 100 kg');
+      expect(fixture.nativeElement.querySelectorAll('.set-notes').length).toBe(3);
+      expect(fixture.nativeElement.querySelectorAll('.set-prescription').length).toBe(3);
+    });
+
+    it('a result is logged on an added row as on a planned one', () => {
+      loadLocked(coach, (squat) => (squat.sets[2].made = null));
+      const ticks = fixture.nativeElement.querySelectorAll('.set-row ion-button.tick');
+      ticks[2].click();
+      const patch = httpTesting.expectOne(`${workoutsUrl}/a50/sets/s3`);
+      expect(patch.request.body).toEqual({ made: true, actualReps: null, actualWeight: null });
+      patch.flush({});
+    });
+
+    it("removes the card's only set when the user added it, and shows the first row again", () => {
+      loadLocked(coach, (squat) => (squat.sets = [squat.sets[2]]));
+      expect(labels()).toEqual(['Remove set 1']);
+      removeButtons()[0].click();
+      fixture.detectChanges();
+      removal('s3').flush({});
+      expect(component.cards.map((c) => c.sets.length)).toEqual([0]);
+      expect(el('.new-set-row')).not.toBeNull();
+    });
+
+    it('a set added here can be removed at once; its DELETE waits for its POST', () => {
+      loadLocked();
+      component.copyLastSet(component.cards[0]);
+      fixture.detectChanges();
+      expect(labels()).toEqual(['Remove set 3', 'Remove set 4']);
+      const added = component.cards[0].sets[3].id;
+
+      removeButtons()[1].click();
+      expect(ids()).toEqual(['s1', 's2', 's3']);
+      const post = httpTesting.expectOne((r) => r.method === 'POST' && r.url === `${workoutsUrl}/a50/cards/c1/sets`);
+      expect(post.request.body.id).toBe(added);
+      httpTesting.expectNone((r) => r.method === 'DELETE');
+      post.flush({ id: added });
+      removal(added).flush({});
+    });
+
+    it('its answer moves the trophy to the set that now has the best, unless that set changed since', () => {
+      loadLocked(coach, (squat) => (squat.sets[2].pb = true));
+      const [first, second, third] = component.cards[0].sets;
+      component.toggleMade(first);
+      httpTesting.expectOne(`${workoutsUrl}/a50/sets/s1`).flush({});
+      void component.removeSet(third);
+      const request = removal('s3');
+      component.toggleMade(second);
+      request.flush({ workoutPb: { hasPb: true, pbSetIds: ['s1', 's2'] } });
+      expect([first.pb, second.pb]).toEqual([true, false]);
+      httpTesting.expectOne(`${workoutsUrl}/a50/sets/s2`).flush({});
+    });
+
+    it("an earlier result of the removed set, from before a restart, doesn't pass for the removal's answer", () => {
+      loadLocked(coach, (squat) => (squat.sets[0].made = null));
+      const [first, , third] = component.cards[0].sets;
+      void outbox().enqueue({ method: 'PATCH', path: '/workouts/a50/sets/s3', body: { made: true }, workoutId: 'a50', label: 'x' });
+      component.toggleMade(first);
+      // As the tap would predict it with bars
+      first.pb = true;
+      void component.removeSet(third);
+      const stale = { workoutPb: { hasPb: false, pbSetIds: [] } };
+      httpTesting.expectOne((r) => r.method === 'PATCH' && r.url === `${workoutsUrl}/a50/sets/s3`).flush(stale);
+      expect(first.pb).toBeTrue();
+      httpTesting.expectOne(`${workoutsUrl}/a50/sets/s1`).flush({});
+      removal('s3').flush(stale);
+      expect(first.pb).toBeFalse();
+    });
+
+    it('a value left in a row as it is removed is not saved', () => {
+      loadLocked();
+      const third = component.cards[0].sets[2];
+      void component.removeSet(third);
+      third.actualReps = 2;
+      component.actualChanged(third);
+      removal('s3').flush({});
+      httpTesting.expectNone((r) => r.method === 'PATCH');
+      expect(outbox().pendingCount()).toBe(0);
+    });
+
+    it('a self-made workout is still saved as a whole', () => {
+      createComponentWithNoId();
+      const squat = card('c1', 'ex1', 'Back Squat', [5, 5]);
+      squat.sets[1].addedByUser = true;
+      loadWorkout('w50', [squat]);
+      expect(labels()).toEqual(['Remove set 1', 'Remove set 2']);
+      removeButtons()[1].click();
+      expect(patchBody('w50').exercises[0].sets.map((s: any) => s.id)).toEqual(['c1-s1']);
+    });
+  });
+
   describe('program workout', () => {
     function programSet(id: string, weight: number, percent: number, reference: string): WorkoutSet {
       return {

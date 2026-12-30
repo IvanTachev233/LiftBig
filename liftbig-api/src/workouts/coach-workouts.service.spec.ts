@@ -32,6 +32,8 @@ const user = (
 });
 
 const RESULT_KEYS = ['made', 'actualReps', 'actualWeight'];
+// An id no table has, like that of a deleted row.
+const GONE = '55555555-5555-4555-8555-555555555555';
 
 describe('CoachWorkoutsService', () => {
   let service: CoachWorkoutsService;
@@ -332,6 +334,23 @@ describe('CoachWorkoutsService', () => {
       }
     });
 
+    it("keeps a client's added set marked as theirs, also on another card, and plans none that way", async () => {
+      fake.set('assigned-1-set-b2')!.addedByUser = true;
+      const plan = currentPlan();
+      const [first, added] = plan[1].sets;
+      plan[0].sets.push({ ...added, reps: 9, order: 2 });
+      plan[1].sets = [first, { reps: 2, weight: 50, order: 2 }];
+      await service.update('assigned-1', { exercises: plan }, coach1);
+      expect(fake.set('assigned-1-set-b2')).toMatchObject({
+        workoutExerciseId: 'assigned-1-card-a',
+        reps: 9,
+        addedByUser: true,
+      });
+      for (const write of fake.writes) {
+        expect(write.values ?? {}).not.toHaveProperty('addedByUser');
+      }
+    });
+
     it('keeps the results on the sets of a card whose exercise changed', async () => {
       const plan = currentPlan();
       plan[1] = { ...plan[1], exerciseId: 'global-1' };
@@ -483,12 +502,17 @@ describe('CoachWorkoutsService', () => {
           }),
       ],
       [
-        'an id that exists nowhere',
+        'a card id that exists nowhere',
         (plan: CoachCardInput[]) =>
-          plan[0].sets.push({
-            id: '55555555-5555-4555-8555-555555555555',
-            reps: 1,
-          }),
+          plan.push({ ...plan[0], id: GONE, order: 3, sets: [] }),
+      ],
+      [
+        'a set id from another workout next to a deleted one',
+        (plan: CoachCardInput[]) =>
+          plan[0].sets.push(
+            { id: GONE, reps: 1 },
+            { id: 'self-1-set-a1', reps: 1 },
+          ),
       ],
     ])('400s on %s and writes nothing', async (_label, mutate) => {
       const plan = currentPlan();
@@ -497,6 +521,46 @@ describe('CoachWorkoutsService', () => {
         service.update('assigned-1', { exercises: plan }, coach1),
       ).rejects.toBeInstanceOf(BadRequestException);
       noWrites();
+    });
+
+    // The client can delete a set they added while the coach is editing.
+    it('saves the rest when a set was deleted meanwhile, without a gap in the order', async () => {
+      const plan = currentPlan();
+      const [first, second] = plan[1].sets;
+      plan[1].sets = [
+        { ...first, reps: 6 },
+        { id: GONE, reps: 3, weight: 50, order: 2 },
+        { ...second, order: 3 },
+        { reps: 2, weight: 60, order: 4 },
+      ];
+      const result = await service.update(
+        'assigned-1',
+        { exercises: plan },
+        coach1,
+      );
+      expect(
+        result.exercises[1].sets.map((s) => [s.reps, s.weight, s.order]),
+      ).toEqual([
+        [6, 10, 1],
+        [8, 20, 2],
+        [2, 60, 3],
+      ]);
+      expect(fake.set(GONE)).toBeUndefined();
+    });
+
+    it('keeps a card whose only set in the save was deleted meanwhile', async () => {
+      const plan = currentPlan();
+      plan.push({
+        exerciseId: 'global-1',
+        order: 3,
+        sets: [{ id: GONE, reps: 3 }],
+      });
+      const result = await service.update(
+        'assigned-1',
+        { exercises: plan },
+        coach1,
+      );
+      expect(result.exercises.map((c) => c.sets.length)).toEqual([1, 2, 0]);
     });
 
     it("400s on another coach's private exercise and writes nothing", async () => {

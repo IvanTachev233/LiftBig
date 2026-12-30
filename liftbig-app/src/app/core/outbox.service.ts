@@ -29,7 +29,8 @@ export interface OutboxEntry {
 export type OutboxWrite = Pick<OutboxEntry, 'method' | 'path' | 'body' | 'workoutId' | 'label'>;
 
 export type OutboxResult =
-  | { entry: OutboxEntry; outcome: 'saved'; response: unknown }
+  /** `alreadyGone`: the API had nothing left to delete */
+  | { entry: OutboxEntry; outcome: 'saved'; response: unknown; alreadyGone?: true }
   | { entry: OutboxEntry; outcome: 'dropped'; status: number };
 
 /** `offline`: changes are waiting after a failed send or without a connection */
@@ -66,11 +67,23 @@ const isDropped = (error: unknown): error is HttpErrorResponse =>
   ![401, 408, 429].includes(error.status);
 
 /**
+ * An earlier try got through and its answer was lost, or it went another way.
+ * Only the API's own word counts, not a 404 of a gateway or of an API without
+ * the route
+ */
+export const isAlreadyDeleted = (entry: OutboxEntry, error: unknown) =>
+  entry.method === 'DELETE' &&
+  error instanceof HttpErrorResponse &&
+  error.status === 404 &&
+  ['SET_NOT_FOUND', 'WORKOUT_NOT_FOUND'].includes(error.error?.code);
+
+/**
  * Per-user queue of API writes, stored on the device before they are sent.
  * Entries go out one at a time in order, for the signed-in user only; the
  * first one that fails stops the queue until the next try (network back,
  * app resume, a new token pair, or a timer backing off from 30 s to 5 min).
- * A 4xx other than 401, 408 and 429 drops that entry with a toast.
+ * A 4xx other than 401, 408 and 429 drops that entry with a toast; a DELETE
+ * of what the API says is already gone counts as saved.
  */
 @Injectable({ providedIn: 'root' })
 export class OutboxService implements OnDestroy {
@@ -239,6 +252,13 @@ export class OutboxService implements OnDestroy {
         await this.remove(entry);
         this.results.next({ entry, outcome: 'saved', response });
       } catch (error) {
+        if (isAlreadyDeleted(entry, error)) {
+          this.failures = 0;
+          this.stalled.set(false);
+          await this.remove(entry);
+          this.results.next({ entry, outcome: 'saved', response: null, alreadyGone: true });
+          continue;
+        }
         if (!isDropped(error)) {
           // Kept for the next try; a 401 here means the session ended or
           // couldn't be renewed, and the entry waits for the next sign-in

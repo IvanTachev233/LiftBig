@@ -22,7 +22,11 @@ interface WorkoutView {
     week: number | null;
     day: number | null;
   } | null;
-  exercises: { id: string; exerciseId: string; sets: { id: string }[] }[];
+  exercises: {
+    id: string;
+    exerciseId: string;
+    sets: { id: string; order: number; addedByUser: boolean }[];
+  }[];
 }
 
 interface EnrollmentView {
@@ -121,6 +125,52 @@ describe('Program workouts in the workout API (e2e)', () => {
     const after = (await call('get', path).expect(200)).body as WorkoutView;
     expect(after.exercises[0].sets).toHaveLength(3);
     expect(after.status).toBe('IN_PROGRESS');
+  });
+
+  it('lets the user delete a set they added to it, not a planned one', async () => {
+    const [card] = enrollment.workouts[0].exercises;
+    const path = `/workouts/${enrollment.workouts[0].id}`;
+    const setsNow = async () =>
+      (
+        (await call('get', path).expect(200)).body as WorkoutView
+      ).exercises[0].sets.map((set) => [set.order, set.addedByUser]);
+    const added: string[] = [];
+    for (const reps of [3, 2]) {
+      const answer = await call('post', `${path}/cards/${card.id}/sets`)
+        .send({ reps, weight: 60 })
+        .expect(201);
+      added.push((answer.body as { id: string }).id);
+    }
+    expect(await setsNow()).toEqual([
+      [1, false],
+      [2, false],
+      [3, true],
+      [4, true],
+    ]);
+
+    await call('delete', `${path}/sets/${card.sets[0].id}`).expect(403);
+    await call('delete', `${path}/sets/${added[0]}`).expect(200);
+    const again = await call('delete', `${path}/sets/${added[0]}`).expect(404);
+    expect(again.body).toMatchObject({
+      statusCode: 404,
+      code: 'SET_NOT_FOUND',
+    });
+    expect(await setsNow()).toEqual([
+      [1, false],
+      [2, false],
+      [3, true],
+    ]);
+
+    const other = await registerAndLogin(app);
+    const theirs = await request(app.getHttpServer())
+      .delete(`${path}/sets/${added[1]}`)
+      .set('Authorization', `Bearer ${other.token}`)
+      .expect(404);
+    expect(theirs.body).toMatchObject({
+      statusCode: 404,
+      code: 'WORKOUT_NOT_FOUND',
+    });
+    expect(await setsNow()).toHaveLength(3);
   });
 
   it('shows the source of manual, coach and program workouts', async () => {

@@ -12,10 +12,12 @@ interface SetView {
   id: string;
   reps: number;
   weight: number | null;
+  order: number;
   made: boolean | null;
   actualReps: number | null;
   actualWeight: number | null;
   pb: boolean;
+  addedByUser: boolean;
 }
 
 type PbBars = Record<'1' | '2' | '3', number | null>;
@@ -24,6 +26,7 @@ interface WorkoutView {
   id: string;
   status: string;
   hasPb: boolean;
+  totalWeightLifted: number;
   exercises: {
     id: string;
     exerciseId: string;
@@ -383,6 +386,100 @@ describe('Personal bests (e2e)', () => {
       ]);
       expect((await best())?.weightKg).toBe(130);
       expect((await history(coach)).entries).toEqual([]);
+    });
+
+    it("follows a set the client added to a coach's plan: kept by the coach's edit, and gone with the set", async () => {
+      const coach = await registerAndLogin(app, 'COACH');
+      await dataSource
+        .getRepository(User)
+        .update({ id: client.id }, { coachId: coach.id });
+      const { id, exercises } = (
+        await as(coach)
+          .post(`/coach/clients/${client.id}/workouts`, {
+            name: 'Assigned',
+            date: '2026-09-10',
+            exercises: [
+              {
+                exerciseId: squat.id,
+                order: 1,
+                sets: [{ reps: 1, weight: 100 }],
+              },
+            ],
+          })
+          .expect(201)
+      ).body as WorkoutView;
+      const [card] = exercises;
+      const planned = card.sets[0].id;
+      await as(client)
+        .patch(`/workouts/${id}/sets/${planned}`, { made: true })
+        .expect(200);
+      const added = (
+        await as(client)
+          .post(`/workouts/${id}/cards/${card.id}/sets`, single(120))
+          .expect(201)
+      ).body as SetResponse;
+      expect((await best())?.weightKg).toBe(120);
+
+      const edited = (
+        await as(coach)
+          .put(`/coach/workouts/${id}`, {
+            exercises: [
+              {
+                id: card.id,
+                exerciseId: squat.id,
+                order: 1,
+                sets: [
+                  { id: planned, reps: 1, weight: 105 },
+                  { id: added.id, reps: 1, weight: 125 },
+                ],
+              },
+            ],
+          })
+          .expect(200)
+      ).body as WorkoutView;
+      expect(edited.exercises[0].sets.map((s) => s.addedByUser)).toEqual([
+        false,
+        true,
+      ]);
+      expect((await best())?.weightKg).toBe(125);
+
+      const answer = await as(client)
+        .delete(`/workouts/${id}/sets/${added.id}`)
+        .expect(200);
+      expect(answer.body).toEqual({
+        workoutPb: { hasPb: true, pbSetIds: [planned] },
+      });
+      expect((await best())?.weightKg).toBe(105);
+      const after = (await as(client).get(`/workouts/${id}`).expect(200))
+        .body as WorkoutView;
+      expect(after.totalWeightLifted).toBe(105);
+      expect(after.exercises[0].sets.map((s) => s.id)).toEqual([planned]);
+
+      // The coach's editor still has the deleted set.
+      const saved = (
+        await as(coach)
+          .put(`/coach/workouts/${id}`, {
+            exercises: [
+              {
+                id: card.id,
+                exerciseId: squat.id,
+                order: 1,
+                sets: [
+                  { id: planned, reps: 1, weight: 105, order: 1 },
+                  { id: added.id, reps: 1, weight: 125, order: 2 },
+                  { reps: 2, weight: 90, order: 3 },
+                ],
+              },
+            ],
+          })
+          .expect(200)
+      ).body as WorkoutView;
+      expect(
+        saved.exercises[0].sets.map((s) => [s.weight, s.order, s.addedByUser]),
+      ).toEqual([
+        [105, 1, false],
+        [90, 2, false],
+      ]);
     });
 
     it('deletes entries of the planned workouts an abandon deletes and recomputes the best', async () => {

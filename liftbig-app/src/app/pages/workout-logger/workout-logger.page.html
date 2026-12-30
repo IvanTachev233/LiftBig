@@ -226,49 +226,16 @@
       }
       @for (set of card.sets; track set; let si = $index) {
         @if (assigned) {
-          <!-- Plan, actual inputs (placeholder = plan) and result -->
-          <div
-            class="set-grid set-row"
-            [class.done]="set.made === true"
-            [class.missed]="set.made === false"
-            [class.active]="isActiveSet(set)"
-          >
-            <span class="set-order num">{{ si + 1 }}</span>
-            <span class="set-target">
-              <span class="set-plan" [class.wraps]="canFilm">{{ set.reps }} × {{ weightLabel(set.weight) }}</span>
-              <ng-container *ngTemplateOutlet="trophy; context: { $implicit: set }"></ng-container>
-              <ng-container *ngTemplateOutlet="film; context: { $implicit: set, card: card, setNumber: si + 1 }"></ng-container>
-            </span>
-            <ion-input
-              type="number"
-              inputmode="decimal"
-              class="set-input actual-weight num"
-              [(ngModel)]="set.actualWeight"
-              (ionChange)="actualChanged(set)"
-              [placeholder]="set.weight === null ? units.unit() : '' + units.toDisplay(set.weight)"
-              [attr.aria-label]="'Actual ' + units.unit() + ', set ' + (si + 1)"
-            ></ion-input>
-            <ion-input
-              type="number"
-              step="1"
-              inputmode="numeric"
-              class="set-input actual-reps num"
-              [(ngModel)]="set.actualReps"
-              (ionChange)="actualChanged(set)"
-              [placeholder]="'' + set.reps"
-              [attr.aria-label]="'Actual reps, set ' + (si + 1)"
-            ></ion-input>
-            @let state = madeState(set);
-            <ion-button
-              fill="clear"
-              class="made-col tick"
-              [color]="state.color"
-              [attr.aria-label]="state.label"
-              (click)="toggleMade(set)"
-            >
-              <ion-icon slot="icon-only" [name]="state.icon" aria-hidden="true"></ion-icon>
-            </ion-button>
-          </div>
+          @if (set.addedByUser) {
+            <!-- The user's own set: swipe left to remove -->
+            <app-swipe-delete-row text="Remove" [label]="'Remove set ' + (si + 1)" (delete)="removeSet(set)">
+              <ion-item lines="none" class="set-item">
+                <ng-container *ngTemplateOutlet="plannedRow; context: { $implicit: set, card: card, setNumber: si + 1 }"></ng-container>
+              </ion-item>
+            </app-swipe-delete-row>
+          } @else {
+            <ng-container *ngTemplateOutlet="plannedRow; context: { $implicit: set, card: card, setNumber: si + 1 }"></ng-container>
+          }
           @if (set.prescribedPercent) {
             <p class="set-prescription">{{ prescriptionLabel(set) }}</p>
           }
@@ -371,6 +338,52 @@
           </ion-button>
         </div>
       }
+    </ng-template>
+
+    <!-- A set of a locked workout: plan, actual inputs (placeholder = plan) and result -->
+    <ng-template #plannedRow let-set let-card="card" let-setNumber="setNumber">
+      <div
+        class="set-grid set-row"
+        [class.done]="set.made === true"
+        [class.missed]="set.made === false"
+        [class.active]="isActiveSet(set)"
+      >
+        <span class="set-order num">{{ setNumber }}</span>
+        <span class="set-target">
+          <span class="set-plan" [class.wraps]="canFilm">{{ set.reps }} × {{ weightLabel(set.weight) }}</span>
+          <ng-container *ngTemplateOutlet="trophy; context: { $implicit: set }"></ng-container>
+          <ng-container *ngTemplateOutlet="film; context: { $implicit: set, card: card, setNumber: setNumber }"></ng-container>
+        </span>
+        <ion-input
+          type="number"
+          inputmode="decimal"
+          class="set-input actual-weight num"
+          [(ngModel)]="set.actualWeight"
+          (ionChange)="actualChanged(set)"
+          [placeholder]="set.weight === null ? units.unit() : '' + units.toDisplay(set.weight)"
+          [attr.aria-label]="'Actual ' + units.unit() + ', set ' + setNumber"
+        ></ion-input>
+        <ion-input
+          type="number"
+          step="1"
+          inputmode="numeric"
+          class="set-input actual-reps num"
+          [(ngModel)]="set.actualReps"
+          (ionChange)="actualChanged(set)"
+          [placeholder]="'' + set.reps"
+          [attr.aria-label]="'Actual reps, set ' + setNumber"
+        ></ion-input>
+        @let state = madeState(set);
+        <ion-button
+          fill="clear"
+          class="made-col tick"
+          [color]="state.color"
+          [attr.aria-label]="state.label"
+          (click)="toggleMade(set)"
+        >
+          <ion-icon slot="icon-only" [name]="state.icon" aria-hidden="true"></ion-icon>
+        </ion-button>
+      </div>
     </ng-template>
 
     <ng-template #trophy let-set>

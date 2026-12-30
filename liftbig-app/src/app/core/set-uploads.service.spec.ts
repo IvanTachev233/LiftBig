@@ -449,6 +449,70 @@ describe('SetUploadsService', () => {
     }));
   });
 
+  describe('the removal of a set from a locked workout', () => {
+    const removal = () => http.expectOne({ method: 'DELETE', url: resultUrl });
+    const removeSet = () => {
+      void outbox.enqueue({ method: 'DELETE', path: '/workouts/w1/sets/s1', workoutId: 'w1', label: 'Leg day' });
+      flushMicrotasks();
+    };
+    const isKept = () => {
+      nothingSent();
+      expect(clips.forSet('s1')).toBeDefined();
+      expect(recorder.files.size).toBe(1);
+    };
+
+    it('takes its uploaded video along: the API deletes that itself', scenario(() => {
+      arrive();
+      removeSet();
+      expect(uploads.uploadedOf('s1')).toBeDefined();
+      removal().flush({});
+      flushMicrotasks();
+      expect(uploads.uploadedOf('s1')).toBeUndefined();
+      nothingSent();
+    }));
+
+    for (const code of ['SET_NOT_FOUND', 'WORKOUT_NOT_FOUND']) {
+      it(`deletes its uploaded video at the API when the set had gone another way (${code})`, scenario(() => {
+        const id = arrive();
+        removeSet();
+        refuses(removal(), 404, code);
+        expect(uploads.uploadedOf('s1')).toBeUndefined();
+        expect(uploads.isDiscarded(id)).toBeTrue();
+        expect(stills.ids()).toEqual([]);
+        refuses(deleted(id), 404, 'VIDEO_NOT_FOUND');
+        nothingSent();
+      }));
+    }
+
+    for (const status of [403, 404]) {
+      it(`leaves its videos alone when it is refused (${status}): the set is still there`, scenario(() => {
+        const id = arrive();
+        film('s1', { file: 'again.mp4' });
+        removeSet();
+        refuses(removal(), status);
+        isKept();
+        expect(uploads.uploadedOf('s1')?.videoId).toBe(id);
+      }));
+    }
+
+    it('deletes the video on the phone only after the answer, also after a kill', scenario(() => {
+      film();
+      platform.setConnected(false);
+      removeSet();
+      refuses(removal(), 0);
+      isKept();
+      launch();
+      refuses(removal(), 0);
+      isKept();
+      platform.setConnected(true);
+      flushMicrotasks();
+      removal().flush({});
+      flushMicrotasks();
+      expect(clips.forSet('s1')).toBeUndefined();
+      expect(recorder.files.size).toBe(0);
+    }));
+  });
+
   describe('a set that is not on the server yet', () => {
     const save = () => {
       void outbox.enqueue({ method: 'PATCH', path: '/workouts/w1/sets/s1', body: { made: null }, workoutId: 'w1', label: 'Leg day' });
@@ -576,6 +640,16 @@ describe('SetUploadsService', () => {
     it('keeps its set when that later save had no sets in it', scenario(() => {
       refusedSave();
       saveWorkout({ name: 'Heavy day' });
+      refuses(announced(), 404, 'SET_NOT_FOUND');
+      nothingSent();
+      expect(status()?.state).toBe('uploading');
+    }));
+
+    it('keeps its set when only the removal of another set came through', scenario(() => {
+      refusedSave();
+      void outbox.enqueue({ method: 'DELETE', path: '/workouts/w1/sets/s2', workoutId: 'w1', label: 'Leg day' });
+      flushMicrotasks();
+      answer(http.expectOne({ method: 'DELETE', url: `${workoutUrl}/sets/s2` }));
       refuses(announced(), 404, 'SET_NOT_FOUND');
       nothingSent();
       expect(status()?.state).toBe('uploading');

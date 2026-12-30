@@ -4,7 +4,7 @@ import type { PluginListenerHandle } from '@capacitor/core';
 import { Subject, Subscription } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { newClientId } from './client-id';
-import { OutboxEntry, OutboxPlatform, OutboxResult, OutboxState, OutboxWrite } from './outbox.service';
+import { OutboxEntry, OutboxPlatform, OutboxResult, OutboxState, OutboxWrite, isAlreadyDeleted } from './outbox.service';
 
 function listen<T>(listeners: Set<T>, listener: T): PluginListenerHandle {
   listeners.add(listener);
@@ -59,7 +59,8 @@ const isDropped = (error: unknown): error is HttpErrorResponse =>
  * entries count as one user's), and a write goes out at once when nothing
  * is ahead of it. Like the real one it sends one entry at a time in order,
  * keeps an entry that failed until `replay()`, and drops one answered with
- * a 4xx other than 401, 408 and 429.
+ * a 4xx other than 401, 408 and 429; a DELETE of what is already gone counts
+ * as saved.
  */
 @Injectable()
 export class InstantOutbox {
@@ -125,7 +126,9 @@ export class InstantOutbox {
         },
         error: (error: unknown) => {
           finished = true;
-          if (isDropped(error)) {
+          if (isAlreadyDeleted(entry, error)) {
+            done({ entry, outcome: 'saved', response: null, alreadyGone: true });
+          } else if (isDropped(error)) {
             done({ entry, outcome: 'dropped', status: error.status });
           } else {
             this.inFlight.set(null);

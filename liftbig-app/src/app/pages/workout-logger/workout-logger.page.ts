@@ -92,6 +92,8 @@ interface LoggerSet {
   referenceExerciseId?: string | null;
   // A personal best: predicted on a change, then as the server said
   pb: boolean;
+  // Added by the user, who can remove it from a locked plan too
+  addedByUser: boolean;
   // pbClock at the set's last local change; older responses leave its pb alone
   pbTouchedAt?: number;
 }
@@ -123,7 +125,7 @@ interface LoggerWorkout {
   // When the API recorded the start; null before that or when it has none
   startedAt: string | null;
   source: WorkoutSource;
-  // A coach or program workout: only results, added sets and status can change
+  // A coach or program workout: only results, the user's added sets and status can change
   assigned: boolean;
   coachName: string | null;
   programName: string | null;
@@ -239,6 +241,8 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
   // pbClock when each body this page queued was built; bodies queued before
   // the app restarted count as built before any change
   private bodyClock = new WeakMap<object, number>();
+  // The same for a removal under way, which has no body, by its set
+  private removalClock = new Map<string, number>();
 
   // The workout whose Finish waits for its save
   private finishing = signal<string | null>(null);
@@ -352,6 +356,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
           prescribedPercent: set.prescribedPercent ?? null,
           referenceExerciseId: set.referenceExerciseId ?? null,
           pb: !!set.pb,
+          addedByUser: !!set.addedByUser,
         })),
         newWeight: null,
         newReps: null,
@@ -559,6 +564,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
       actualWeight: null,
       notes: null,
       pb: false,
+      addedByUser: currentWorkout.assigned,
     };
     card.sets.push(set);
     if (made) this.predictPb(set);
@@ -582,6 +588,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
       actualWeight: null,
       notes: null,
       pb: false,
+      addedByUser: currentWorkout.assigned,
     };
     card.sets.push(set);
     this.saveAddedSet(currentWorkout, card, set);
@@ -653,8 +660,11 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
 
   /** Removes the set; one with a video asks first, since the video goes with it */
   async removeSet(set: LoggerSet) {
-    // A card keeps at least 1 set; delete the exercise to drop it
-    const removable = () => this.cards.find((c) => c.sets.length > 1 && c.sets.includes(set));
+    // A self-made card keeps at least 1 set; delete the exercise to drop it. A
+    // locked card stays without sets, and only the user's own can go
+    const allowed = (c: LoggerCard) =>
+      this.workoutSubject.value?.assigned ? set.addedByUser : c.sets.length > 1;
+    const removable = () => this.cards.find((c) => c.sets.includes(set) && allowed(c));
     if (!removable()) return;
     const onPhone = this.clips.forSet(set.id);
     const uploaded = this.uploads.uploadedOf(set.id);
@@ -679,6 +689,13 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     const card = removable();
     if (!card) return;
     card.sets.splice(card.sets.indexOf(set), 1);
+    const workout = this.workoutSubject.value;
+    if (workout?.assigned) {
+      // The API can refuse, so its video goes with the answer (SetUploadsService)
+      this.removalClock.set(set.id, this.pbClock);
+      this.send(workout, 'DELETE', `/workouts/${workout.id}/sets/${set.id}`);
+      return;
+    }
     this.noteRemoved([set]);
     this.saveCards();
   }
@@ -864,7 +881,8 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
   /** Queues the set's whole result behind the workout's earlier changes */
   private saveResult(set: LoggerSet) {
     const workout = this.workoutSubject.value;
-    if (!workout?.id) return;
+    // Leaving an input of a row that is being removed commits its value too
+    if (!workout?.id || !this.cards.some((c) => c.sets.includes(set))) return;
     // The API takes whole reps; an empty input means "as planned"
     set.actualReps = this.toNumber(set.actualReps, true);
     set.actualWeight = this.toNumber(set.actualWeight);
@@ -1099,9 +1117,9 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
    * Stores the workout as it now is on the phone, then queues the write in
    * the outbox, which sends it in order once it can
    */
-  private send(workout: LoggerWorkout, method: OutboxEntry['method'], path: string, body: object) {
+  private send(workout: LoggerWorkout, method: OutboxEntry['method'], path: string, body?: object) {
     if (!workout.id) return;
-    this.bodyClock.set(body, this.pbClock);
+    if (body) this.bodyClock.set(body, this.pbClock);
     this.copies.save(this.toWorkout(workout));
     // Fails only with nobody signed in, when the session-ended alert is up
     this.outbox
@@ -1113,7 +1131,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
   private onResult(result: OutboxResult) {
     const { entry } = result;
     const body = (entry.body ?? {}) as Record<string, unknown>;
-    const sentAt = this.bodyClock.get(body) ?? 0;
+    const sentAt = (entry.method === 'DELETE' ? this.takeRemovalClock(entry) : this.bodyClock.get(body)) ?? 0;
     this.answered(sentAt);
     const workout = this.workoutSubject.value;
     const workoutPath = `/workouts/${entry.workoutId}`;
@@ -1143,9 +1161,17 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
       const saved = result.response as SetWriteResponse | null;
       const setId = entry.method === 'POST' ? body['id'] : entry.path.split('/').pop();
       const set = this.cards.reduce<LoggerSet[]>((all, c) => all.concat(c.sets), []).find((s) => s.id === setId);
-      if (set) this.adoptPbs(workoutId, set, saved, sentAt);
+      // Without its set only after a removal, which can move the trophy
+      if (set || entry.method === 'DELETE') this.adoptPbs(workoutId, set, saved, sentAt);
       this.adoptStart(workout, saved?.workoutStartedAt);
     }
+  }
+
+  private takeRemovalClock({ path }: OutboxEntry): number | undefined {
+    const setId = path.split('/').pop()!;
+    const sentAt = this.removalClock.get(setId);
+    this.removalClock.delete(setId);
+    return sentAt;
   }
 
   /** The workout as the API shapes it, for the device copy */
@@ -1185,6 +1211,7 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
           prescribedPercent: set.prescribedPercent ?? null,
           referenceExerciseId: set.referenceExerciseId ?? null,
           pb: set.pb,
+          addedByUser: set.addedByUser,
         })),
       })),
     };
@@ -1243,13 +1270,13 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
    */
   private adoptPbs(
     workoutId: string,
-    set: LoggerSet,
+    set: LoggerSet | undefined,
     saved: SetWriteResponse | null,
     sentAt: number,
   ) {
     const pbSetIds = saved?.workoutPb?.pbSetIds;
     if (!pbSetIds) {
-      if (saved && saved.id === set.id) this.adoptPb(set, !!saved.pb, sentAt);
+      if (set && saved?.id === set.id) this.adoptPb(set, !!saved.pb, sentAt);
       return;
     }
     // Another workout may be shown by now
