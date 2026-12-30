@@ -354,10 +354,12 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
     if (this.resume.at > 0) player.currentTime = this.resume.at;
     const url = this.url();
     if (url && VideoPictures.canTake(url)) this.pictures = new VideoPictures(url);
-    // Otherwise it plays by itself
     if (this.resume.paused || this.stopped) {
       player.pause();
       this.pictures?.collect(this.resume.at);
+    } else if (!document.hidden) {
+      // Autoplay alone waits until the video is in view. Rejected as in `toggle`
+      player.play().catch(() => undefined);
     }
   }
 

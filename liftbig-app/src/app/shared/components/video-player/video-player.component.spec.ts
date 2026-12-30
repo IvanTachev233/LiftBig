@@ -543,6 +543,16 @@ describe('VideoPlayerComponent', () => {
       expect(video().currentTime).toBeGreaterThan(0.45);
     });
 
+    // The browser's autoplay waits until the video can be seen
+    it('plays on from the file when it is scrolled out of view', async () => {
+      await open();
+      fixture.nativeElement.style.marginTop = '5000px';
+      button('Play').click();
+      await until(() => video().currentTime > 0.5, 'it plays');
+      show(UNEVEN.url + '#2');
+      await until(() => video().readyState >= 2 && !video().paused && !video().seeking, 'it plays again');
+    });
+
     it('turns the sound on and off', () => {
       button('Turn sound on').click();
       fixture.detectChanges();
