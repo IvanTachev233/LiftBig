@@ -22,7 +22,7 @@
     (click)="toggle()"
   ></video>
   <canvas #cover aria-hidden="true" [hidden]="!covered()"></canvas>
-  @if (busy() || !url()) {
+  @if ((busy() && !covered()) || !url()) {
     <ion-spinner role="progressbar" aria-label="Loading video"></ion-spinner>
   }
 </div>

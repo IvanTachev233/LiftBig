@@ -1,16 +1,25 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ModalController } from '@ionic/angular';
+import { VIDEO_COPIES } from '../../core/video-copies';
+import { FakeVideoCopies } from '../../core/video-copies.testing';
+import { pictureFile } from '../../shared/components/video-player/video-pictures.testing';
 import { SetVideoModalComponent } from './set-video-modal.component';
 
 describe('SetVideoModalComponent', () => {
   let fixture: ComponentFixture<SetVideoModalComponent>;
+  let phone: FakeVideoCopies;
   let modals: jasmine.SpyObj<ModalController>;
   const video = () => fixture.nativeElement.querySelector('video') as HTMLVideoElement | null;
 
   beforeEach(() => {
     modals = jasmine.createSpyObj<ModalController>('ModalController', ['dismiss']);
     modals.dismiss.and.resolveTo(true);
-    TestBed.configureTestingModule({ imports: [SetVideoModalComponent] });
+    phone = new FakeVideoCopies();
+    phone.available = false;
+    TestBed.configureTestingModule({
+      imports: [SetVideoModalComponent],
+      providers: [{ provide: VIDEO_COPIES, useValue: phone }],
+    });
     TestBed.overrideComponent(SetVideoModalComponent, {
       add: { providers: [{ provide: ModalController, useValue: modals }] },
     });
@@ -72,5 +81,62 @@ describe('SetVideoModalComponent', () => {
   it('closes with its button', () => {
     (fixture.nativeElement.querySelector('ion-button[aria-label="Close"]') as HTMLElement).click();
     expect(modals.dismiss).toHaveBeenCalled();
+  });
+
+  describe('on a phone', () => {
+    const progress = () => fixture.nativeElement.querySelector('app-video-progress') as HTMLElement | null;
+    const settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+    };
+    const played = async () => {
+      for (let tries = 0; !video() && tries < 50; tries++) await settle();
+    };
+
+    beforeEach(() => {
+      phone.available = true;
+      fixture = TestBed.createComponent(SetVideoModalComponent);
+      Object.assign(fixture.componentInstance, {
+        title: 'Video of set 1',
+        url: 'data:video/mp4;base64,AAAA',
+        still: 'http://localhost/stills/v1.jpg',
+        videoId: 'v1',
+        file: 'a.mp4',
+      });
+    });
+
+    it('makes the pictures for dragging before the player opens', async () => {
+      phone.pack = await pictureFile([0]);
+      let ready!: () => void;
+      const made = new Promise<void>((resolve) => (ready = resolve));
+      phone.pictures.and.callFake(async (_id, _file, onPercent) => {
+        phone.tell = onPercent;
+        await made;
+        return phone.pack!;
+      });
+      fixture.detectChanges();
+      expect(video()).toBeNull();
+      expect(progress()!.querySelector('img')!.getAttribute('src')).toBe('http://localhost/stills/v1.jpg');
+      phone.tell(70);
+      fixture.detectChanges();
+      expect(progress()!.textContent).toMatch(/Preparing video\s+70%/);
+      ready();
+      await played();
+      expect(video()!.getAttribute('src')).toBe('data:video/mp4;base64,AAAA');
+      expect(progress()).toBeNull();
+      expect(phone.pictures.calls.mostRecent().args.slice(0, 2)).toEqual(['v1', 'a.mp4']);
+    });
+
+    it('plays without them when they can not be made', async () => {
+      fixture.detectChanges();
+      await played();
+      expect(video()).not.toBeNull();
+    });
+
+    it('tells the phone when the user leaves', () => {
+      fixture.detectChanges();
+      fixture.destroy();
+      expect(phone.stop).toHaveBeenCalledOnceWith('v1');
+    });
   });
 });
