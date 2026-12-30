@@ -12,11 +12,16 @@ import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Copies of uploaded videos for src/app/core/video-copies.ts. A playback link is a secret: nothing here logs it */
+/**
+ * Copies of uploaded videos, and pictures of every video, for
+ * src/app/core/video-copies.ts. While it works on one, "progress" events tell
+ * how far it is. A playback link is a secret: nothing here logs it
+ */
 @CapacitorPlugin(name = "VideoCopies")
 public class VideoCopiesPlugin extends Plugin {
 
     private static final String TAG = "VideoCopies";
+    private static final String NO_ROOM = "NO_ROOM";
 
     // One at a time, and one for all instances of the plugin: a rebuilt activity makes a new one
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
@@ -27,6 +32,17 @@ public class VideoCopiesPlugin extends Plugin {
     static synchronized VideoCopies copies(Context context) {
         if (copies == null) copies = VideoCopies.of(context.getApplicationContext());
         return copies;
+    }
+
+    /** In case the worker came too late, or Android stopped the app before it knew that the user left */
+    @Override
+    public void load() {
+        Context context = getContext().getApplicationContext();
+        WORK.execute(() -> VideoCopiesExpiry.run(context));
+    }
+
+    private void tell(String id, int percent) {
+        notifyListeners("progress", new JSObject().put("id", id).put("percent", percent));
     }
 
     /** Rejects the call and gives null unless there is a usable id, so the web side stays in the folder */
@@ -44,6 +60,7 @@ public class VideoCopiesPlugin extends Plugin {
         File copy = copies(getContext()).get(id);
         JSObject answer = new JSObject();
         if (copy != null) answer.put("path", copy.getPath());
+        if (copy != null) VideoCopiesExpiry.schedule(getContext(), id);
         call.resolve(answer);
     }
 
@@ -56,13 +73,49 @@ public class VideoCopiesPlugin extends Plugin {
             call.reject("url must be an https link");
             return;
         }
-        VideoCopies copies = copies(getContext());
+        Context context = getContext();
+        VideoCopies copies = copies(context);
         Object request = copies.want(id);
+        // Now too: Android may stop the app on the way
+        VideoCopiesExpiry.schedule(context, id);
         WORK.execute(() -> {
             try {
-                call.resolve(new JSObject().put("path", copies.download(id, url, request).getPath()));
+                File copy = copies.download(id, url, request, (percent) -> tell(id, percent));
+                call.resolve(new JSObject().put("path", copy.getPath()));
+            } catch (VideoCopies.NoRoom e) {
+                call.reject("Not enough space for the video", NO_ROOM);
             } catch (IOException e) {
                 call.reject("The video couldn't be copied");
+            } finally {
+                // Also for the part that has arrived
+                VideoCopiesExpiry.schedule(context, id);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void pictures(PluginCall call) {
+        String id = id(call);
+        if (id == null) return;
+        String name = call.getString("file");
+        if (name != null && !SetRecorderPlugin.isFileName(name)) {
+            call.reject("file must be a file name");
+            return;
+        }
+        Context context = getContext();
+        VideoCopies copies = copies(context);
+        Object request = copies.want(id);
+        VideoCopiesExpiry.schedule(context, id);
+        File clip = name == null ? null : new File(SetRecorderPlugin.clipsDir(context), name);
+        WORK.execute(() -> {
+            try {
+                File pictures = copies.pictures(id, clip, request, (percent) -> tell(id, percent));
+                call.resolve(new JSObject().put("path", pictures.getPath()));
+            } catch (IOException e) {
+                Log.w(TAG, "No pictures", e);
+                call.reject("The pictures couldn't be made");
+            } finally {
+                VideoCopiesExpiry.schedule(context, id);
             }
         });
     }
@@ -72,6 +125,7 @@ public class VideoCopiesPlugin extends Plugin {
         String id = id(call);
         if (id == null) return;
         copies(getContext()).stop(id);
+        VideoCopiesExpiry.schedule(getContext(), id);
         call.resolve();
     }
 
@@ -88,6 +142,7 @@ public class VideoCopiesPlugin extends Plugin {
         KEEPING.execute(() -> {
             try {
                 copies(context).keep(id, new File(SetRecorderPlugin.clipsDir(context), name));
+                VideoCopiesExpiry.schedule(context, id);
                 call.resolve();
             } catch (IOException e) {
                 Log.w(TAG, "Clip not kept", e);
@@ -104,7 +159,7 @@ public class VideoCopiesPlugin extends Plugin {
         call.resolve();
     }
 
-    /** The page that asked for a download is gone */
+    /** The page that asked for them is gone */
     @Override
     protected void handleOnDestroy() {
         copies(getContext()).stopAll();

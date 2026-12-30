@@ -26,8 +26,6 @@ const PROGRESS_S = 0.5;
 const CLOCK_S = 0.1;
 /** Once the finger rests this long, the video itself goes there */
 const REST_MS = 120;
-/** From a step or a pause until the phone goes on with the small pictures, as more steps often follow */
-const PAUSE_MS = 400;
 /** From the end of a jump until its frame is on screen */
 const SHOWN_MS = 50;
 /** Nothing: without a picture of its own, Android shows a large play sign until the video has loaded */
@@ -43,7 +41,7 @@ export interface PlaybackFailure {
  * frames, and speeds down to a tenth. It starts without sound, so it doesn't
  * stop the lifter's music. With another `url` of the same video it goes on
  * where it was, also after a failure. While the user drags, small pictures
- * stand in for a video on this phone, which can't keep up with a finger.
+ * stand in for the video, which can't keep up with a finger.
  */
 @Component({
   selector: 'app-video-player',
@@ -59,6 +57,8 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
   readonly url = input.required<string | null>();
   /** Address of a still image, to show until the video has loaded */
   readonly still = input<string>();
+  /** To show while the user drags; without them the video itself follows as well as it can */
+  readonly pictures = input<VideoPictures | null>(null);
   /** Accessible name */
   readonly label = input.required<string>();
   readonly failed = output<PlaybackFailure>();
@@ -79,7 +79,6 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
   private cover = viewChild.required<ElementRef<HTMLCanvasElement>>('cover');
   private timeline = viewChild.required(VideoTimelineComponent);
   private frames?: VideoFrames;
-  private pictures?: VideoPictures;
   /** The next picture to show, and whether one is being drawn */
   private next: Blob | null = null;
   private drawing = false;
@@ -139,7 +138,6 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
     this.frames?.drop();
     this.missedSteps = 0;
     if (this.takeBack()) player.currentTime = this.time();
-    this.pictures?.rest();
     this.stopped = this.resume.paused = false;
     // Rejected when it is paused again before it starts, or fails, which has its own event
     player.play().catch(() => undefined);
@@ -151,12 +149,7 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
     this.moved = true;
     if (this.moving) return void (this.missedSteps += count);
     if (behind) void this.frames?.moveTo(this.time());
-    // Both at once would be slow on some phones
-    this.pictures?.hold();
-    void this.frames?.step(count).then(() => {
-      this.settle();
-      if (this.player().nativeElement.paused) this.pictures?.hold(PAUSE_MS);
-    });
+    void this.frames?.step(count).then(() => this.settle());
   }
 
   /** From here on the timeline is the user's: no frame may move it, also not one still on its way */
@@ -173,13 +166,10 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
     this.following = false;
     this.moved = true;
     this.time.set(time);
-    const picture = this.pictures?.at(time);
-    if (picture) {
-      void this.show(picture);
-      return this.rest();
-    }
-    this.pictures?.hurry(time);
-    this.follow(time);
+    const pictures = this.pictures();
+    if (!pictures) return this.follow(time);
+    void this.show(pictures.at(time));
+    this.rest();
   }
 
   protected onKeyed(time: number) {
@@ -209,7 +199,6 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
 
   protected onPause() {
     this.playing.set(false);
-    if (!document.hidden) this.pictures?.hold(PAUSE_MS);
     // The clock may be a few frames behind
     if (this.following && this.frames) this.time.set(this.frames.shown);
   }
@@ -322,7 +311,6 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
     if (this.moving) return this.resume.at > 0 ? undefined : this.arrived();
     if (this.uncovering) this.uncover();
     const player = this.player().nativeElement;
-    if (!player.paused) this.pictures?.add(player, time);
     if (this.moved) this.progressed = true;
     if (!this.following) return;
     this.timeline().show(time);
@@ -336,8 +324,6 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
     this.loaded = this.broken = this.started = this.progressed = this.moved = false;
     this.busy.set(true);
     this.frames?.drop();
-    this.pictures?.close();
-    this.pictures = undefined;
   }
 
   protected onLoaded() {
@@ -352,15 +338,9 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
     this.resting = undefined;
     // At the start its first frame tells
     if (this.resume.at > 0) player.currentTime = this.resume.at;
-    const url = this.url();
-    if (url && VideoPictures.canTake(url)) this.pictures = new VideoPictures(url);
-    if (this.resume.paused || this.stopped) {
-      player.pause();
-      this.pictures?.collect(this.resume.at);
-    } else if (!document.hidden) {
-      // Autoplay alone waits until the video is in view. Rejected as in `toggle`
-      player.play().catch(() => undefined);
-    }
+    if (this.resume.paused || this.stopped) player.pause();
+    // Autoplay alone waits until the video is in view. Rejected as in `toggle`
+    else if (!document.hidden) player.play().catch(() => undefined);
   }
 
   protected onSeeked() {
@@ -400,26 +380,20 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
   // Android keeps playing a video's sound after the app leaves the screen
   @HostListener('document:visibilitychange')
   protected pauseWhenHidden() {
-    const player = this.player().nativeElement;
-    if (!document.hidden) {
-      if (player.paused) this.pictures?.hold(PAUSE_MS);
-      return;
-    }
-    player.pause();
+    if (!document.hidden) return;
+    this.player().nativeElement.pause();
     if (this.moving) {
       this.resume.paused = true;
       this.playing.set(false);
     }
     // No frames are shown now, so a step would look for the next one in vain
     this.frames?.drop();
-    this.pictures?.rest();
   }
 
   ngOnDestroy() {
     clearTimeout(this.resting);
     clearTimeout(this.arriving);
     this.resting = undefined;
-    this.pictures?.close();
     this.frames?.close();
     const player = this.player().nativeElement;
     player.pause();

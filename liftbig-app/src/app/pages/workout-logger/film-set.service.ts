@@ -97,7 +97,7 @@ export class FilmSetService {
     actions.push({ id: 'delete', text: 'Delete video', destructive: true });
 
     const action = await this.menu(actions, title);
-    if (action === 'watch') await this.watch(setId, title, videoIdOf(clip));
+    if (action === 'watch') await this.watch(title, clip);
     if (action === 'upload') {
       const refused = await this.uploads.add(setId, `${title}, ${target.exerciseName}`);
       if (refused) await this.toast(refused, true);
@@ -172,13 +172,15 @@ export class FilmSetService {
       : `${saved}. To upload it, tap the video button again`;
   }
 
-  private async watch(setId: string, title: string, videoId: string) {
+  private async watch(title: string, clip: SetClip) {
+    const { setId, file } = clip;
+    const videoId = videoIdOf(clip);
     const url = await this.clips.url(setId);
     if (!url) return this.toast(CANNOT_PLAY, true);
     const still = this.injector.get(VideoStillsService).urlOf(videoId);
     const modal = await this.injector.get(ModalController).create({
       component: SetVideoModalComponent,
-      componentProps: { title, url, ...(still ? { still } : {}) },
+      componentProps: { title, url, videoId, file, ...(still ? { still } : {}) },
       // The dialog role sits in the modal's shadow DOM, which only inherits aria-label
       htmlAttributes: { 'aria-label': title },
     });

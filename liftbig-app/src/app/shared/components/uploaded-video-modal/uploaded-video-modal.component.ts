@@ -6,23 +6,27 @@ import { chevronBack, trashOutline } from 'ionicons/icons';
 import { Subscription } from 'rxjs';
 import { SetClipsService, videoIdOf } from '../../../core/set-clips.service';
 import { OutboxService } from '../../../core/outbox.service';
-import { VIDEO_COPIES } from '../../../core/video-copies';
+import { NO_ROOM, VIDEO_COPIES } from '../../../core/video-copies';
 import { VideoStillsService } from '../../../core/video-stills.service';
 import { UploadedVideo, VideosService } from '../../../core/videos.service';
 import { WeightUnitService } from '../../../core/weight-unit.service';
 import { uploadedVideoText } from '../../uploaded-video-text';
 import { VideoDeletionService } from '../../video-deletion.service';
 import { VideoPlaceComponent } from '../video-place/video-place.component';
+import { VideoPictures, picturesOf } from '../video-player/video-pictures';
 import { PlaybackFailure, VideoPlayerComponent } from '../video-player/video-player.component';
+import { VideoProgress, VideoProgressComponent } from '../video-player/video-progress.component';
 
 /** Why there is no picture */
-type Problem = 'offline' | 'not-ready' | 'gone' | 'failed' | 'unplayable';
+type Problem = 'offline' | 'not-ready' | 'gone' | 'failed' | 'stopped' | 'no-room' | 'unplayable';
 
 const MESSAGES: Record<Problem, string> = {
   offline: "You're offline. This video is not on this phone, so it plays once you're back online.",
   'not-ready': "This video isn't ready to play yet. Try again in a moment.",
   gone: 'This video was deleted.',
   failed: "Couldn't open this video.",
+  stopped: 'The download stopped. Try again to go on from where it was.',
+  'no-room': "There isn't enough free space on this phone for this video. Free up some space, then try again.",
   unplayable: "This video can't be played.",
 };
 
@@ -37,19 +41,20 @@ const problemOf = (error: unknown): Problem => {
 const LONG_TITLE = 24;
 
 /**
- * Plays a set's video, full screen inside the app: from this phone while its
- * file or a copy is here, else with a link from the API. A link works for 15
- * minutes; when playing fails, e.g. because it ran out, the player gets a new
- * one and goes on from the same place. Over a link the player can't follow a
- * finger, so meanwhile the phone gets a copy, which then takes over. The link
- * stays in this component: it is never stored or logged.
+ * Plays a set's video, full screen inside the app. On a phone the player only
+ * opens once the whole video and its pictures for dragging are there: over a
+ * link it can't follow a finger. The phone gets the video with a link from the
+ * API, which works for 15 minutes; after that a new one goes on with the rest.
+ * A browser, which can't keep the video, plays the link itself, and when that
+ * fails goes on from the same place with a new one. The link stays in this
+ * component: it is never stored or logged.
  */
 @Component({
   selector: 'app-uploaded-video-modal',
   templateUrl: './uploaded-video-modal.component.html',
   styleUrls: ['./uploaded-video-modal.component.scss'],
   standalone: true,
-  imports: [IonicModule, VideoPlayerComponent, VideoPlaceComponent],
+  imports: [IonicModule, VideoPlayerComponent, VideoPlaceComponent, VideoProgressComponent],
 })
 export class UploadedVideoModalComponent implements OnInit, OnDestroy {
   private modalController = inject(ModalController);
@@ -70,6 +75,10 @@ export class UploadedVideoModalComponent implements OnInit, OnDestroy {
 
   protected readonly state = signal<'loading' | 'playing' | Problem>('loading');
   protected readonly link = signal<string | null>(null);
+  protected readonly pictures = signal<VideoPictures | null>(null);
+  /** What the phone does before the player opens; null until it tells */
+  protected readonly progress = signal<VideoProgress | null>(null);
+  protected readonly keepsCopies = this.copies.available;
   protected readonly message = computed(() => {
     const state = this.state();
     return state === 'loading' || state === 'playing' ? null : MESSAGES[state];
@@ -81,14 +90,14 @@ export class UploadedVideoModalComponent implements OnInit, OnDestroy {
   protected readonly onPhone = signal(false);
   protected readonly still = computed(() => this.stills.urlOf(this.videoId()));
   private videoId = signal<string | undefined>(undefined);
-  private deleting = false;
+  /** The user is asked, or the video is being deleted; whether it was */
+  private deleting?: Promise<boolean>;
   protected text!: ReturnType<typeof uploadedVideoText>;
 
   private player = viewChild(VideoPlayerComponent);
   private request?: Subscription;
   /** A new link was already tried since the video last played */
   private retried = false;
-  private copy: 'none' | 'coming' | 'playing' | 'unusable' = 'none';
   private closed = false;
 
   constructor() {
@@ -99,20 +108,17 @@ export class UploadedVideoModalComponent implements OnInit, OnDestroy {
     this.text = uploadedVideoText(this.video, this.units, new Date());
     this.videoId.set(this.video.id);
     void this.stills.show([{ id: this.video.id }]);
-    if (this.fileUrl === undefined) {
-      if (!this.copies.available) return this.getLink();
-      void this.playCopy();
-      return;
-    }
+    if (this.fileUrl === undefined) return this.openUploaded();
     this.onPhone.set(true);
-    this.link.set(this.fileUrl);
-    this.state.set(this.fileUrl ? 'playing' : 'unplayable');
+    if (!this.fileUrl) return this.state.set('unplayable');
+    const file = this.clips.mine().find((clip) => videoIdOf(clip) === this.video.id)?.file;
+    void this.play(this.fileUrl, file);
   }
 
   ngOnDestroy() {
     this.closed = true;
     this.request?.unsubscribe();
-    if (this.copy === 'coming') void this.copies.stop(this.video.id).catch(() => undefined);
+    if (this.keepsCopies) void this.copies.stop(this.video.id).catch(() => undefined);
   }
 
   protected get longTitle(): boolean {
@@ -121,6 +127,7 @@ export class UploadedVideoModalComponent implements OnInit, OnDestroy {
 
   protected tryAgain() {
     this.retried = false;
+    if (this.keepsCopies && this.state() === 'unplayable') this.removeCopy();
     this.getLink();
   }
 
@@ -136,19 +143,12 @@ export class UploadedVideoModalComponent implements OnInit, OnDestroy {
       if (uploaded) {
         this.onPhone.set(false);
         // The upload left a copy
-        if (this.copies.available) void this.playCopy();
-        else this.getLink();
+        this.openUploaded();
       } else {
         this.link.set(null);
         this.state.set('unplayable');
       }
       return;
-    }
-    if (this.copy === 'playing') {
-      // Android may have cleared it; else the next time gets a new one
-      this.copy = 'unusable';
-      void this.copies.remove(this.video.id).catch(() => undefined);
-      return this.getLink();
     }
     if (this.retried && !progressed) {
       this.link.set(null);
@@ -156,13 +156,15 @@ export class UploadedVideoModalComponent implements OnInit, OnDestroy {
       return;
     }
     this.retried = true;
+    // Android may have cleared it
+    if (this.keepsCopies) this.removeCopy();
     this.getLink();
   }
 
   protected async delete() {
     if (this.deleting) return;
-    this.deleting = true;
-    const deleted = await this.deletion.delete(this.video.id).finally(() => (this.deleting = false));
+    this.deleting = this.deletion.delete(this.video.id).finally(() => (this.deleting = undefined));
+    const deleted = await this.deleting;
     if (!deleted) return;
     this.onGone?.();
     await this.modalController.dismiss(undefined, 'deleted');
@@ -172,28 +174,64 @@ export class UploadedVideoModalComponent implements OnInit, OnDestroy {
     void this.modalController.dismiss(undefined, 'cancel');
   }
 
-  private async playCopy() {
-    const url = await this.copies.url(this.video.id).catch(() => null);
-    if (this.closed) return;
-    if (url) this.useCopy(url);
+  private openUploaded() {
+    if (this.keepsCopies) void this.openCopy();
     else this.getLink();
   }
 
-  private useCopy(url: string) {
-    this.request?.unsubscribe();
-    this.copy = 'playing';
+  private async openCopy() {
+    this.state.set('loading');
+    const url = await this.copies.url(this.video.id).catch(() => null);
+    if (this.closed) return;
+    if (url) await this.play(url);
+    else this.getLink();
+  }
+
+  /** Closed, or about to be: deleting the video also ends what the phone is doing with it */
+  private async isLeft(): Promise<boolean> {
+    const deleted = await this.deleting?.catch(() => false);
+    return this.closed || !!deleted;
+  }
+
+  private removeCopy() {
+    void this.copies.remove(this.video.id).catch(() => undefined);
+  }
+
+  /** On a phone once the video's pictures are there; `clip` is its name while it is only on this phone */
+  private async play(url: string, clip?: string) {
+    if (this.keepsCopies) {
+      const pictures = await picturesOf(this.copies, this.video.id, clip, (percent) =>
+        this.progress.set({ text: 'Preparing video', percent }),
+      );
+      if (await this.isLeft()) return;
+      this.pictures.set(pictures);
+      this.progress.set(null);
+    }
+    // The address can be the one from before: a copy made again, or a link signed within the same second
+    if (url === this.link()) this.player()?.reload();
     this.link.set(url);
     this.state.set('playing');
   }
 
-  private async getCopy(link: string) {
-    if (!this.copies.available || this.copy !== 'none') return;
-    this.copy = 'coming';
-    const url = await this.copies.download(this.video.id, link).catch(() => null);
-    if (this.closed) return;
-    if (url && this.state() !== 'gone') this.useCopy(url);
-    // The next link goes on with it
-    else this.copy = 'none';
+  private async download(link: string) {
+    let first: number | undefined;
+    let percent = 0;
+    // Going on with the rest, it stays where it was
+    this.progress.update((before) => before ?? { text: 'Downloading video', percent });
+    try {
+      const url = await this.copies.download(this.video.id, link, (now) => {
+        first ??= now;
+        percent = now;
+        this.progress.set({ text: 'Downloading video', percent });
+      });
+      if (!this.closed) await this.play(url);
+    } catch (error) {
+      if (await this.isLeft()) return;
+      if ((error as { code?: string } | null)?.code === NO_ROOM) return this.state.set('no-room');
+      // The link ran out, or the connection was gone for a moment
+      if (percent > (first ?? 0)) return this.getLink();
+      this.state.set(this.online() ? 'stopped' : 'offline');
+    }
   }
 
   // The player stays while a new link is on its way: it knows its place and its sound
@@ -202,12 +240,9 @@ export class UploadedVideoModalComponent implements OnInit, OnDestroy {
     this.request?.unsubscribe();
     this.request = this.videos.playback(this.video.id).subscribe({
       next: ({ url }) => {
-        // Signed within the same second, the link can be the same as before
-        if (url === this.link()) this.player()?.reload();
-        this.link.set(url);
-        this.state.set('playing');
         void this.stills.keep(this.video.id, { url });
-        void this.getCopy(url);
+        if (this.keepsCopies) return void this.download(url);
+        void this.play(url);
       },
       error: (error: unknown) => {
         const problem = problemOf(error);
