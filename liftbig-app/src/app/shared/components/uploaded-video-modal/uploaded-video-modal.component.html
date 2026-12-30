@@ -20,15 +20,16 @@
       </div>
     }
     <div class="picture" [class.away]="message()">
-      @if (link(); as url) {
+      @if (link() || still()) {
         <app-video-player
-          [class.away]="state() !== 'playing'"
-          [url]="url"
+          [class.away]="state() !== 'playing' && !!link()"
+          [url]="link()"
+          [still]="still()"
           [label]="text.full"
           (failed)="onFailed($event)"
         />
       }
-      @if (state() === 'loading') {
+      @if (state() === 'loading' && (link() || !still())) {
         <ion-spinner role="progressbar" aria-label="Loading video"></ion-spinner>
       }
     </div>

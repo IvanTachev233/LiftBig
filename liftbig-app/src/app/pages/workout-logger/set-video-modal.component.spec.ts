@@ -29,6 +29,17 @@ describe('SetVideoModalComponent', () => {
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('Video of set 1');
   });
 
+  it("shows the video's still until it has loaded", () => {
+    fixture = TestBed.createComponent(SetVideoModalComponent);
+    Object.assign(fixture.componentInstance, {
+      title: 'Video of set 1',
+      url: 'data:video/mp4;base64,AAAA',
+      still: 'http://localhost/stills/v1.jpg',
+    });
+    fixture.detectChanges();
+    expect(video()!.poster).toBe('http://localhost/stills/v1.jpg');
+  });
+
   it("starts without sound, so it doesn't stop the lifter's music", () => {
     expect(video()!.muted).toBeTrue();
   });
