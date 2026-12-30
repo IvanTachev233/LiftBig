@@ -4,7 +4,6 @@ import android.Manifest;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
-import android.media.MediaMetadataRetriever;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
@@ -41,13 +40,9 @@ import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.JSObject;
 import com.google.common.util.concurrent.ListenableFuture;
 import java.io.File;
-import java.io.IOException;
-import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.Locale;
-import java.util.TimeZone;
-import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 
@@ -286,12 +281,12 @@ public class RecordSetActivity extends AppCompatActivity {
             fail(FAILED);
             return;
         }
-        if (dir.getUsableSpace() < maxSizeBytes) {
+        if (!SetClip.hasRoom(dir, maxSizeBytes)) {
             fail(NO_SPACE);
             return;
         }
         videoCapture.setTargetRotation(rotation());
-        clip = new File(dir, "clip-" + UUID.randomUUID() + ".mp4");
+        clip = new File(dir, SetClip.newName());
         startedAt = new Date();
         FileOutputOptions output = new FileOutputOptions.Builder(clip)
             .setDurationLimitMillis(maxDurationMs)
@@ -351,49 +346,14 @@ public class RecordSetActivity extends AppCompatActivity {
                 fail(event.getError() == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE ? NO_SPACE : FAILED);
                 return;
         }
-        JSObject recorded = measure(clip);
+        JSObject recorded = SetClip.describe(clip, startedAt);
         if (recorded == null) {
             clip.delete();
             fail(FAILED);
             return;
         }
-        SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        utc.setTimeZone(TimeZone.getTimeZone("UTC"));
-        recorded.put("file", clip.getName());
-        recorded.put("sizeBytes", clip.length());
-        recorded.put("recordedAt", utc.format(startedAt));
         recorded.put("stoppedBy", stoppedBy);
         close(new Outcome(recorded, null));
-    }
-
-    /** The file's own length, which can differ a little from what was counted, and its frame size if known; null when unreadable */
-    @Nullable
-    private static JSObject measure(File file) {
-        MediaMetadataRetriever reader = new MediaMetadataRetriever();
-        try {
-            reader.setDataSource(file.getPath());
-            long durationMs = Long.parseLong(reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
-            if (durationMs <= 0) return null;
-            JSObject measured = new JSObject();
-            measured.put("durationMs", durationMs);
-            String width = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
-            String height = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
-            if (width != null && height != null) {
-                measured.put("width", Integer.parseInt(width));
-                measured.put("height", Integer.parseInt(height));
-            }
-            return measured;
-        } catch (RuntimeException e) {
-            // Also when the length is missing: parsing null is a NumberFormatException
-            Log.e(TAG, "The clip can't be read", e);
-            return null;
-        } finally {
-            try {
-                reader.release();
-            } catch (IOException e) {
-                Log.w(TAG, "Closing the clip failed", e);
-            }
-        }
     }
 
     private void showElapsed(long ms) {

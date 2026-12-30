@@ -1,4 +1,4 @@
-import { Recording, SetRecorder } from './set-recorder';
+import { PickedVideo, Recording, SetRecorder } from './set-recorder';
 
 /** A 20 s, 40 MiB, 1080p clip stopped by the lifter */
 export const recording = (changes: Partial<Recording> = {}): Recording => ({
@@ -12,17 +12,31 @@ export const recording = (changes: Partial<Recording> = {}): Recording => ({
   ...changes,
 });
 
+/** A 20 s, 40 MiB, 1080p video chosen from the phone */
+export const picked = (changes: Partial<PickedVideo> = {}): PickedVideo => {
+  const { stoppedBy: _none, ...video } = recording({ file: 'picked-1.mp4', recordedAt: '2026-12-20T09:00:00.000Z' });
+  return { ...video, ...changes };
+};
+
 /** A phone with a camera, permission given, and `files` as its clip folder */
 export class FakeSetRecorder implements SetRecorder {
   available = true;
   cameraAllowed = true;
   /** What the next recording gives: a clip, null when closed, or an error code */
   next: Recording | null | { code: string } = recording();
+  /** What the picker gives: a video, null when closed, or an error code */
+  nextPicked: PickedVideo | null | { code: string } = picked();
   files = new Set<string>();
 
   allowCamera = jasmine.createSpy('allowCamera').and.callFake(async () => this.cameraAllowed);
   record = jasmine.createSpy('record').and.callFake(async () => {
     const next = this.next;
+    if (next && 'code' in next) throw next;
+    if (next) this.files.add(next.file);
+    return next;
+  });
+  pick = jasmine.createSpy('pick').and.callFake(async () => {
+    const next = this.nextPicked;
     if (next && 'code' in next) throw next;
     if (next) this.files.add(next.file);
     return next;

@@ -388,11 +388,11 @@
           type="button"
           class="film-btn"
           [attr.data-set]="set?.id"
-          [class.filmed]="hasClip(set)"
+          [class.filmed]="hasVideo(set)"
           [attr.aria-label]="filmLabel(card, set, setNumber)"
           (click)="filmSet(card, set, setNumber)"
         >
-          <ion-icon [name]="hasClip(set) ? 'videocam' : 'videocam-outline'" aria-hidden="true"></ion-icon>
+          <ion-icon [name]="hasVideo(set) ? 'videocam' : 'videocam-outline'" aria-hidden="true"></ion-icon>
         </button>
       }
     </ng-template>
@@ -401,7 +401,7 @@
          text, or a screen reader could miss that; the percent is outside it -->
     <ng-template #upload let-set let-card="card" let-setNumber="setNumber">
       @let status = uploadOf(set);
-      @if (status || hasClip(set)) {
+      @if (status || hasVideo(set)) {
         <div class="set-upload" [class.empty]="!status">
           <p class="set-upload-text">
             <span role="status">

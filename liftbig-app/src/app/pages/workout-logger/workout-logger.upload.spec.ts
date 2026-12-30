@@ -118,7 +118,7 @@ describe('WorkoutLoggerPage, uploading a video', () => {
     } satisfies Workout);
     fixture.detectChanges();
     recorder.next = clip;
-    await tapVideo();
+    await tapVideo('film');
     toasts.create.calls.reset();
   }
 
@@ -188,7 +188,7 @@ describe('WorkoutLoggerPage, uploading a video', () => {
       it(`offers the upload of ${what} with the size of the video, and uploads nothing before the tap`, async () => {
         await openFilmed(options);
         await tapVideo();
-        expect(offered()).toEqual(['Watch video', 'Upload video (40 MB)', 'Film again', 'Delete video']);
+        expect(offered()).toEqual(['Watch video', 'Upload video (40 MB)', 'Record again', 'Upload another from phone', 'Delete video']);
         http.expectNone(videosUrl);
         expect(line()).toBe('');
         expect(phone.allowNotifications).not.toHaveBeenCalled();
@@ -205,14 +205,14 @@ describe('WorkoutLoggerPage, uploading a video', () => {
     it("doesn't offer it with the vision flag off", async () => {
       await openFilmed({ vision: false });
       await tapVideo();
-      expect(offered()).toEqual(['Watch video', 'Film again', 'Delete video']);
+      expect(offered()).toEqual(['Watch video', 'Record again', 'Delete video']);
     });
 
     it("doesn't offer it where the app can't upload", async () => {
       phone.available = false;
       await openFilmed();
       await tapVideo();
-      expect(offered()).toEqual(['Watch video', 'Film again', 'Delete video']);
+      expect(offered()).toEqual(['Watch video', 'Record again', 'Delete video']);
     });
 
     for (const { what, size } of [
@@ -227,18 +227,6 @@ describe('WorkoutLoggerPage, uploading a video', () => {
         await announce();
       });
     }
-
-    it('offers no upload of another clip once the video of the set is uploaded', async () => {
-      await openFilmed();
-      await tapVideo('upload');
-      await announce();
-      await arrive();
-      recorder.next = recording({ file: 'clip-2.mp4' });
-      await tapVideo();
-      expect(clip()?.file).toBe('clip-2.mp4');
-      await tapVideo();
-      expect(offered()).toEqual(['Watch video', 'Film again', 'Delete video']);
-    });
 
     it('offers no second take and no second upload while it is on its way', async () => {
       await openFilmed();
@@ -263,6 +251,119 @@ describe('WorkoutLoggerPage, uploading a video', () => {
       expect(recorder.files.size).toBe(0);
       expect(lines()).toEqual([]);
       http.expectOne({ method: 'DELETE', url }).flush(null, { status: 204, statusText: 'No Content' });
+    });
+  });
+
+  describe('a set whose video is uploaded and gone from the phone', () => {
+    const button = () => fixture.nativeElement.querySelector('button.film-btn') as HTMLButtonElement;
+    let uploadedId: string;
+
+    beforeEach(async () => {
+      await openFilmed();
+      await tapVideo('upload');
+      await announce();
+      uploadedId = clip()!.videoId!;
+      await arrive();
+      recorder.record.calls.reset();
+      expect(clip()).toBeUndefined();
+    });
+
+    const isMarked = () => {
+      expect(button().classList).toContain('filmed');
+      expect((button().querySelector('ion-icon') as HTMLIonIconElement).name).toBe('videocam');
+      expect(button().getAttribute('aria-label')).toBe('Video of set 1, Back Squat, options');
+    };
+
+    /** Films the set again; the new video is only on the phone */
+    async function recordAgain() {
+      recorder.next = recording({ file: 'clip-2.mp4' });
+      await tapVideo('film');
+    }
+
+    it('keeps its button marked, and a tap offers what can be done instead of opening the camera', async () => {
+      isMarked();
+      await tapVideo();
+      expect(offered()).toEqual(['Watch video', 'Record again', 'Upload another from phone', 'Delete video']);
+      expect(recorder.record).not.toHaveBeenCalled();
+    });
+
+    it('keeps the uploaded video when the camera is closed without filming', async () => {
+      recorder.next = null;
+      await tapVideo('film');
+      expect(recorder.record).toHaveBeenCalledTimes(1);
+      isMarked();
+      expect(line()).toBe('Video · Uploaded');
+    });
+
+    it('shows a new video, and leaves the uploaded one alone until the new one is to be uploaded', async () => {
+      await recordAgain();
+      expect(clip()?.file).toBe('clip-2.mp4');
+      expect(messages().pop()).toBe('Video saved for set 1. It replaces the uploaded one once you upload it');
+      expect(line()).toBe('');
+      http.expectNone(() => true);
+
+      await tapVideo('upload');
+      expect(offered()).toEqual([
+        'Watch video',
+        'Replace the uploaded video (40 MB)',
+        'Record again',
+        'Upload another from phone',
+        'Delete video',
+      ]);
+      http.expectNone({ method: 'POST', url: videosUrl });
+      http.expectOne({ method: 'DELETE', url: `${videosUrl}/${uploadedId}` }).flush(null, { status: 204, statusText: '' });
+      await settle();
+      expect(line()).toBe('Video · Uploading');
+      await announce();
+      await arrive();
+      expect(line()).toBe('Video · Uploaded');
+      isMarked();
+    });
+
+    it('goes back to the uploaded video when the new one is deleted', async () => {
+      await recordAgain();
+      await tapVideo('delete');
+      expect(confirmSheet.confirm.calls.mostRecent().args[0].message).toContain('The uploaded video stays');
+      expect(clip()).toBeUndefined();
+      isMarked();
+      expect(line()).toBe('Video · Uploaded');
+      http.expectNone(() => true);
+    });
+
+    it('deletes it at the API once confirmed, and then the set has none', async () => {
+      confirmSheet.confirm.and.resolveTo(false);
+      await tapVideo('delete');
+      http.expectNone(() => true);
+      confirmSheet.confirm.and.resolveTo(true);
+      await tapVideo('delete');
+      http.expectOne({ method: 'DELETE', url: `${videosUrl}/${uploadedId}` }).flush(null, { status: 204, statusText: '' });
+      await settle();
+      expect(button().classList).not.toContain('filmed');
+      expect(lines()).toEqual([]);
+    });
+
+    it('keeps it, and says why, when it could not be deleted', async () => {
+      await tapVideo('delete');
+      http.expectOne({ method: 'DELETE', url: `${videosUrl}/${uploadedId}` }).error(new ProgressEvent('error'), { status: 0 });
+      await settle();
+      isMarked();
+      expect(messages().pop()).toContain("You're offline");
+    });
+
+    it('asks before its set is removed, since the video goes with it', async () => {
+      confirmSheet.confirm.and.resolveTo(false);
+      await fixture.componentInstance.removeSet(fixture.componentInstance.cards[0].sets[0]);
+      expect(confirmSheet.confirm.calls.mostRecent().args[0].message).toContain('video is deleted too');
+      expect(fixture.componentInstance.cards[0].sets.length).toBe(2);
+    });
+
+    it('says so for both when a newer one is on the phone', async () => {
+      await recordAgain();
+      confirmSheet.confirm.and.resolveTo(false);
+      await fixture.componentInstance.removeSet(fixture.componentInstance.cards[0].sets[0]);
+      expect(confirmSheet.confirm.calls.mostRecent().args[0].message).toBe(
+        'Its video on this phone and its uploaded video are deleted too.',
+      );
     });
   });
 
@@ -398,7 +499,7 @@ describe('WorkoutLoggerPage, uploading a video', () => {
       expect(line()).toBe('Video · Uploaded');
       expect(clip()).toBeUndefined();
       expect(fixture.nativeElement.querySelector('button.film-btn').getAttribute('aria-label')).toBe(
-        'Record a video of set 1, Back Squat',
+        'Video of set 1, Back Squat, options',
       );
     });
 

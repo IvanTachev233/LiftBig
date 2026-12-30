@@ -15,11 +15,15 @@ export interface UploadedVideoText {
 
 /** What the app says about an uploaded video, which may lack its exercise, weight and reps */
 export function uploadedVideoText(video: UploadedVideo, units: WeightUnitService, now: Date): UploadedVideoText {
+  const figures = figuresOf(video, units);
+  if (video.recordedAt === null) {
+    const title = video.exerciseName ?? 'Video';
+    return { title, figures, date: null, full: figures ? `${title}, ${figures}` : title };
+  }
   const recordedAt = new Date(video.recordedAt);
   const sameYear = recordedAt.getFullYear() === now.getFullYear();
   const day = formatDate(recordedAt, sameYear ? 'EEE d MMM' : 'EEE d MMM y', 'en-US');
   const title = video.exerciseName ?? `Filmed ${day}, ${formatDate(recordedAt, 'HH:mm', 'en-US')}`;
-  const figures = figuresOf(video, units);
   const date = video.exerciseName === null ? null : day;
   return { title, figures, date, full: [title, figures, date].filter((part) => part !== null).join(', ') };
 }
