@@ -9,6 +9,8 @@ import { fakeToken } from '../../../core/auth.testing';
 import { OUTBOX_PLATFORM, OutboxService } from '../../../core/outbox.service';
 import { FakeOutboxPlatform } from '../../../core/outbox.testing';
 import { SetClip, SetClipsService } from '../../../core/set-clips.service';
+import { VIDEO_COPIES } from '../../../core/video-copies';
+import { FakeVideoCopies } from '../../../core/video-copies.testing';
 import { VIDEO_STILLS } from '../../../core/video-stills';
 import { FakeVideoStills } from '../../../core/video-stills.testing';
 import { PlaybackLink, UploadedVideo, VideosService } from '../../../core/videos.service';
@@ -32,6 +34,7 @@ describe('UploadedVideoModalComponent', () => {
   let links: Subject<PlaybackLink>[];
   let deletion: jasmine.SpyObj<VideoDeletionService>;
   let stills: FakeVideoStills;
+  let copies: FakeVideoCopies;
   const clips = signal<Partial<SetClip>[]>([]);
 
   const el = () => fixture.nativeElement as HTMLElement;
@@ -63,10 +66,17 @@ describe('UploadedVideoModalComponent', () => {
     fixture.detectChanges();
   };
 
+  const settle = async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    fixture.detectChanges();
+  };
+
   beforeEach(() => {
     links = [];
     clips.set([]);
     stills = new FakeVideoStills();
+    copies = new FakeVideoCopies();
+    copies.available = false;
     deletion = jasmine.createSpyObj<VideoDeletionService>('VideoDeletionService', ['delete']);
     deletion.delete.and.resolveTo(true);
     modals = jasmine.createSpyObj<ModalController>('ModalController', ['dismiss']);
@@ -85,6 +95,7 @@ describe('UploadedVideoModalComponent', () => {
         { provide: VideoDeletionService, useValue: deletion },
         { provide: SetClipsService, useValue: { mine: clips, dropped$: EMPTY } },
         { provide: VIDEO_STILLS, useValue: stills },
+        { provide: VIDEO_COPIES, useValue: copies },
       ],
     });
     TestBed.overrideComponent(UploadedVideoModalComponent, {
@@ -294,6 +305,99 @@ describe('UploadedVideoModalComponent', () => {
     answer('AAAA');
     await new Promise((resolve) => setTimeout(resolve));
     expect(stills.make).toHaveBeenCalledOnceWith('v1', { url: 'data:video/mp4;base64,AAAA' });
+  });
+
+  it('shows the still from the start', async () => {
+    stills.add('v1');
+    open();
+    await settle();
+    expect(video()!.poster).toBe('http://localhost/stills/v1.jpg');
+    expect(video()!.hasAttribute('src')).toBeFalse();
+    expect(el().querySelectorAll('[role="progressbar"]').length).toBe(1);
+    answer('AAAA');
+    expect(video()!.poster).toBe('http://localhost/stills/v1.jpg');
+  });
+
+  describe('a copy on the phone', () => {
+    const src = () => video()?.getAttribute('src');
+
+    beforeEach(() => (copies.available = true));
+
+    it('is played without asking for a link, also offline', async () => {
+      copies.kept.set('v1', 'http://localhost/copies/v1.mp4');
+      open();
+      await settle();
+      expect(src()).toBe('http://localhost/copies/v1.mp4');
+      expect(videos.playback).not.toHaveBeenCalled();
+    });
+
+    it('is made while the link plays, and takes over from it', async () => {
+      open();
+      await settle();
+      answer('AAAA');
+      expect(copies.download).toHaveBeenCalledOnceWith('v1', 'data:video/mp4;base64,AAAA');
+      const element = video();
+      copies.arrive('http://localhost/copies/v1.mp4');
+      await settle();
+      expect(src()).toBe('http://localhost/copies/v1.mp4');
+      expect(video()).toBe(element);
+    });
+
+    it('leaves the link playing when it breaks off, and goes on with the next link', async () => {
+      open();
+      await settle();
+      answer('AAAA');
+      copies.breakOff();
+      await settle();
+      expect(src()).toBe('data:video/mp4;base64,AAAA');
+      expect(alert()).toBeNull();
+      breakOff(true);
+      answer('BBBB');
+      expect(copies.download).toHaveBeenCalledTimes(2);
+    });
+
+    it('is only asked for once while it is on its way', async () => {
+      open();
+      await settle();
+      answer('AAAA');
+      breakOff(true);
+      answer('BBBB');
+      expect(copies.download).toHaveBeenCalledTimes(1);
+    });
+
+    it('is given up for a link when it does not play, e.g. because Android cleared it', async () => {
+      copies.kept.set('v1', 'http://localhost/copies/v1.mp4');
+      open();
+      await settle();
+      breakOff(false);
+      expect(alert()).toBeNull();
+      answer('AAAA');
+      expect(src()).toBe('data:video/mp4;base64,AAAA');
+      expect(copies.download).not.toHaveBeenCalled();
+      // So the next time gets a new one
+      expect(copies.remove).toHaveBeenCalledOnceWith('v1');
+      breakOff(false);
+      answer('BBBB');
+      breakOff(false);
+      expect(alert()).toContain("can't be played");
+    });
+
+    it('is no longer waited for when the player closes', async () => {
+      open();
+      await settle();
+      answer('AAAA');
+      fixture.destroy();
+      expect(copies.stop).toHaveBeenCalledOnceWith('v1');
+      copies.breakOff();
+      await settle();
+    });
+
+    it('asks for nothing when the player closed before it knew', async () => {
+      open();
+      fixture.destroy();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(videos.playback).not.toHaveBeenCalled();
+    });
   });
 
   it('says nothing of an analysis', () => {

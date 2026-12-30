@@ -104,6 +104,8 @@ public class VideoStillsPlugin extends Plugin {
         }
         List<String> removed = ids;
         delete(context, removed);
+        // Whoever knows a video has its still, so its copy goes here too
+        for (String id : removed) VideoCopiesPlugin.copies(context).remove(id);
         // Again behind the stills being made, which may be of these videos. The call doesn't wait
         // for that, as a slow link can hold it up
         WORK.execute(() -> delete(context, removed));

@@ -3,6 +3,7 @@ import { LoadingController, ModalController, ToastController } from '@ionic/angu
 import { FeatureFlagsService } from '../../core/feature-flags.service';
 import { FilmOutcome, FilmedSet, SetClip, SetClipsService, videoIdOf } from '../../core/set-clips.service';
 import { SetUploadsService } from '../../core/set-uploads.service';
+import { VideoStillsService } from '../../core/video-stills.service';
 import type { UploadedVideo } from '../../core/videos.service';
 import { UploadedVideoPlayerService } from '../../shared/components/uploaded-video-modal/uploaded-video-player.service';
 import { BottomSheetService } from '../../shared/ui/bottom-sheet.service';
@@ -81,6 +82,8 @@ export class FilmSetService {
   private async clipMenu(target: FilmTarget, clip: SetClip): Promise<Source> {
     const { setId, setNumber } = target;
     const title = `Video of set ${setNumber}`;
+    // Made while the menu is open, for the player
+    void this.injector.get(VideoStillsService).show([{ id: videoIdOf(clip), file: clip.file }]);
     const upload = this.uploads.forSet(setId)?.state;
     const uploading = upload === 'uploading';
     const replaces = !upload && !!this.uploads.uploadedOf(setId);
@@ -94,7 +97,7 @@ export class FilmSetService {
     actions.push({ id: 'delete', text: 'Delete video', destructive: true });
 
     const action = await this.menu(actions, title);
-    if (action === 'watch') await this.watch(setId, title);
+    if (action === 'watch') await this.watch(setId, title, videoIdOf(clip));
     if (action === 'upload') {
       const refused = await this.uploads.add(setId, `${title}, ${target.exerciseName}`);
       if (refused) await this.toast(refused, true);
@@ -169,12 +172,13 @@ export class FilmSetService {
       : `${saved}. To upload it, tap the video button again`;
   }
 
-  private async watch(setId: string, title: string) {
+  private async watch(setId: string, title: string, videoId: string) {
     const url = await this.clips.url(setId);
     if (!url) return this.toast(CANNOT_PLAY, true);
+    const still = this.injector.get(VideoStillsService).urlOf(videoId);
     const modal = await this.injector.get(ModalController).create({
       component: SetVideoModalComponent,
-      componentProps: { title, url },
+      componentProps: { title, url, ...(still ? { still } : {}) },
       // The dialog role sits in the modal's shadow DOM, which only inherits aria-label
       htmlAttributes: { 'aria-label': title },
     });

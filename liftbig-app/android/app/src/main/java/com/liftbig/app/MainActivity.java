@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SetRecorderPlugin.class);
         registerPlugin(VideoUploadPlugin.class);
         registerPlugin(VideoStillsPlugin.class);
+        registerPlugin(VideoCopiesPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

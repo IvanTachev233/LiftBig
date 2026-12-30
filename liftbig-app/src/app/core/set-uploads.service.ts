@@ -7,6 +7,7 @@ import { AuthService } from './auth.service';
 import { OUTBOX_PLATFORM, OutboxEntry, OutboxService } from './outbox.service';
 import { ReadCacheService } from './read-cache.service';
 import { DroppedVideos, SetClip, SetClipsService, known } from './set-clips.service';
+import { VIDEO_COPIES } from './video-copies';
 import { VideoStillsService } from './video-stills.service';
 import { PhoneUpload, StartError, VIDEO_UPLOADER } from './video-uploader';
 import type { UploadedVideo } from './videos.service';
@@ -111,6 +112,7 @@ export class SetUploadsService implements OnDestroy {
   private platform = inject(OUTBOX_PLATFORM);
   private phone = inject(VIDEO_UPLOADER);
   private stills = inject(VideoStillsService);
+  private copies = inject(VIDEO_COPIES);
   private cache = inject(ReadCacheService);
 
   private uploads = signal<Record<string, Uploads>>({});
@@ -673,9 +675,16 @@ export class SetUploadsService implements OnDestroy {
 
   /** A clip filmed since then is another file, and stays */
   private async removeClip({ setId, file, videoId }: SetUpload) {
+    // The user may delete the video at any time in between
+    const gone = () => this.clips.forSet(setId)?.file !== file || this.isDiscarded(videoId);
     if (this.clips.forSet(setId)?.file !== file) return;
     // The last time its file is here
     await this.stills.keepBeforeDeletion(videoId, file);
+    // For the player; without it the video is loaded when it's watched
+    if (this.copies.available && !gone()) {
+      await this.copies.keep(videoId, file).catch(() => undefined);
+      if (gone()) await this.copies.remove(videoId).catch(() => undefined);
+    }
     await this.clips.removeUploaded(setId, file);
   }
 

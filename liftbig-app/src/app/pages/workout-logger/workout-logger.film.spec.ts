@@ -10,7 +10,9 @@ import { fakeToken } from '../../core/auth.testing';
 import { FeatureFlagsService } from '../../core/feature-flags.service';
 import { OUTBOX_PLATFORM, OutboxService } from '../../core/outbox.service';
 import { FakeOutboxPlatform, InstantOutbox } from '../../core/outbox.testing';
-import { SetClipsService } from '../../core/set-clips.service';
+import { SetClipsService, videoIdOf } from '../../core/set-clips.service';
+import { VIDEO_STILLS } from '../../core/video-stills';
+import { FakeVideoStills } from '../../core/video-stills.testing';
 import { SET_RECORDER } from '../../core/set-recorder';
 import { FakeSetRecorder, recording } from '../../core/set-recorder.testing';
 import { VIDEO_UPLOADER } from '../../core/video-uploader';
@@ -34,6 +36,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
   let fixture: ComponentFixture<WorkoutLoggerPage>;
   let http: HttpTestingController;
   let recorder: FakeSetRecorder;
+  let stills: FakeVideoStills;
   let phone: FakeVideoUploader;
   let loading: jasmine.SpyObj<HTMLIonLoadingElement>;
   let sheet: jasmine.SpyObj<BottomSheetService>;
@@ -49,6 +52,9 @@ describe('WorkoutLoggerPage, filming a set', () => {
   beforeEach(() => {
     query = { id: 'w1' };
     recorder = new FakeSetRecorder();
+    stills = new FakeVideoStills();
+    // Without a still of its own accord: making one takes a while
+    stills.make.and.returnValue(new Promise(() => undefined));
     phone = new FakeVideoUploader();
     phone.available = false;
     loading = jasmine.createSpyObj('HTMLIonLoadingElement', { present: Promise.resolve(), dismiss: Promise.resolve(true) });
@@ -82,6 +88,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
         { provide: OutboxService, useClass: InstantOutbox },
         { provide: OUTBOX_PLATFORM, useValue: new FakeOutboxPlatform() },
         { provide: SET_RECORDER, useValue: recorder },
+        { provide: VIDEO_STILLS, useValue: stills },
         { provide: LoadingController, useValue: { create: async () => loading } },
         { provide: VIDEO_UPLOADER, useValue: phone },
       ],
@@ -582,6 +589,18 @@ describe('WorkoutLoggerPage, filming a set', () => {
       expect(componentProps).toEqual({ title: 'Video of set 1', url: 'http://localhost/clips/clip-1.mp4' });
       expect(recorder.record).not.toHaveBeenCalled();
       expect(clip('sq-s1')).toBeDefined();
+    });
+
+    it("shows the video's still until it has loaded", async () => {
+      const id = videoIdOf(clip('sq-s1')!);
+      stills.add(id);
+      menu.open.and.resolveTo('watch');
+      await tapRecord();
+      expect(modals.create.calls.mostRecent().args[0].componentProps).toEqual({
+        title: 'Video of set 1',
+        url: 'http://localhost/clips/clip-1.mp4',
+        still: `http://localhost/stills/${id}.jpg`,
+      });
     });
 
     it("says so when the video's file is gone", async () => {

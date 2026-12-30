@@ -14,6 +14,8 @@ import { SetClipsService } from './set-clips.service';
 import { SET_RECORDER } from './set-recorder';
 import { FakeSetRecorder, recording } from './set-recorder.testing';
 import { SetUploadsService } from './set-uploads.service';
+import { VIDEO_COPIES } from './video-copies';
+import { FakeVideoCopies } from './video-copies.testing';
 import { VIDEO_STILLS } from './video-stills';
 import { FakeVideoStills } from './video-stills.testing';
 import { VIDEO_UPLOADER } from './video-uploader';
@@ -32,6 +34,7 @@ describe('SetUploadsService', () => {
   let recorder: FakeSetRecorder;
   let phone: FakeVideoUploader;
   let stills: FakeVideoStills;
+  let copies: FakeVideoCopies;
   let http: HttpTestingController;
   let uploads: SetUploadsService;
   let clips: SetClipsService;
@@ -42,6 +45,7 @@ describe('SetUploadsService', () => {
     recorder = new FakeSetRecorder();
     phone = new FakeVideoUploader();
     stills = new FakeVideoStills();
+    copies = new FakeVideoCopies();
   });
 
   /** Starts the app as after a kill: only the phone's storage, files and uploads are left */
@@ -58,6 +62,7 @@ describe('SetUploadsService', () => {
         { provide: SET_RECORDER, useValue: recorder },
         { provide: VIDEO_UPLOADER, useValue: phone },
         { provide: VIDEO_STILLS, useValue: stills },
+        { provide: VIDEO_COPIES, useValue: copies },
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -176,6 +181,50 @@ describe('SetUploadsService', () => {
     state: 'failed' as const,
     reason: jasmine.stringMatching(reason) as never,
     retry,
+  });
+
+  describe("the phone's copy of an uploaded video", () => {
+    it('takes over the clip, so the player need not load it', scenario(() => {
+      copies.keep.and.callFake(async () => {
+        expect(recorder.files).toEqual(new Set(['s1.mp4']));
+      });
+      const id = arrive();
+      expect(copies.keep).toHaveBeenCalledOnceWith(id, 's1.mp4');
+      expect(clips.forSet('s1')).toBeUndefined();
+      expect(status()).toEqual({ state: 'uploaded' });
+    }));
+
+    it('is not made of a video deleted meanwhile', scenario(() => {
+      // The still takes a while, and the user deletes the video from the gallery
+      let made!: (url: string) => void;
+      stills.make.and.returnValue(new Promise((resolve) => (made = resolve)));
+      const id = arrive();
+      expect(copies.keep).not.toHaveBeenCalled();
+      void clips.remove('s1');
+      flushMicrotasks();
+      made('http://localhost/stills/x.jpg');
+      flushMicrotasks();
+      expect(copies.keep).not.toHaveBeenCalled();
+      expect(copies.kept.has(id)).toBeFalse();
+    }));
+
+    it('goes again when the video is deleted while it is made', scenario(() => {
+      let moved!: () => void;
+      copies.keep.and.returnValue(new Promise((resolve) => (moved = resolve)));
+      const id = arrive();
+      void clips.remove('s1');
+      flushMicrotasks();
+      moved();
+      flushMicrotasks();
+      expect(copies.remove).toHaveBeenCalledOnceWith(id);
+    }));
+
+    it('is done without when there is no room', scenario(() => {
+      copies.keep.and.rejectWith(new Error('No room'));
+      arrive();
+      expect(recorder.files.size).toBe(0);
+      expect(status()).toEqual({ state: 'uploaded' });
+    }));
   });
 
   describe('the three states', () => {

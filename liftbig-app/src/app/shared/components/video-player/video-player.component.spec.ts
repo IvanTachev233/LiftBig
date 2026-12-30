@@ -72,6 +72,35 @@ describe('VideoPlayerComponent', () => {
     expect(pause).toHaveBeenCalled();
   });
 
+  it('shows the still until the video has loaded, and nothing without one', () => {
+    // Android would show a play sign of its own
+    expect(video().poster).toMatch(/^data:image/);
+    fixture.componentRef.setInput('still', 'http://localhost/stills/v1.jpg');
+    fixture.detectChanges();
+    expect(video().poster).toBe('http://localhost/stills/v1.jpg');
+  });
+
+  it('says that it loads until it can play', () => {
+    const loading = () => fixture.nativeElement.querySelector('[aria-label="Loading video"]');
+    fire('loadstart');
+    fixture.detectChanges();
+    expect(loading()).not.toBeNull();
+    fire('canplay');
+    fixture.detectChanges();
+    expect(loading()).toBeNull();
+  });
+
+  it('waits for an address with the still', () => {
+    fixture = TestBed.createComponent(VideoPlayerComponent);
+    fixture.componentRef.setInput('label', 'Snatch');
+    fixture.componentRef.setInput('still', 'http://localhost/stills/v1.jpg');
+    fixture.componentRef.setInput('url', null);
+    fixture.detectChanges();
+    expect(video().hasAttribute('src')).toBeFalse();
+    expect(video().poster).toBe('http://localhost/stills/v1.jpg');
+    expect(fixture.nativeElement.querySelector('[aria-label="Loading video"]')).not.toBeNull();
+  });
+
   it('keeps the sound as the user left it on a new link', () => {
     video().muted = false;
     show('data:video/mp4;base64,BBBB');
@@ -374,6 +403,144 @@ describe('VideoPlayerComponent', () => {
       expect(video().paused).toBeTrue();
       expect(video().playbackRate).toBeCloseTo(0.3, 5);
       expect(timeline().scrollLeft).toBeCloseTo(100, 0);
+    });
+
+    describe('dragging with small pictures', () => {
+      const pictures = () => fixture.nativeElement.querySelector('canvas') as HTMLCanvasElement;
+      const collected = async () => {
+        // It goes through these 2 seconds at twice the speed
+        await until(() => (drag(100), !pictures().hidden), 'a picture shows');
+        await wait(1500);
+        fixture.detectChanges();
+        drag(20);
+        await wait(40);
+        await until(() => pictures().hidden && !video().seeking, 'the video took over');
+      };
+
+      it('shows them at once, and the video itself where the drag ends', async () => {
+        await open();
+        await collected();
+        const before = video().currentTime;
+        for (const to of [60, 90, 122]) {
+          drag(to);
+          await wait(40);
+          fixture.detectChanges();
+          expect(pictures().hidden).withContext(`at ${to}`).toBeFalse();
+          expect(video().currentTime).withContext(`at ${to}`).toBe(before);
+        }
+        await until(() => pictures().hidden, 'the video took over');
+        expect(video().currentTime).toBeCloseTo(1.22, 2);
+        expect(time()).toContain('0:01.22');
+      }, 20_000);
+
+      it('steps and plays from where the drag was, however soon', async () => {
+        await open();
+        await collected();
+        drag(122);
+        button('Forward 5 frames').click();
+        await until(() => time().startsWith('0:01.40'), '5 frames forward');
+        expect(pictures().hidden).toBeTrue();
+
+        drag(50);
+        button('Play').click();
+        await until(() => !video().paused && video().currentTime > 0.5, 'it plays');
+        expect(video().currentTime).toBeLessThan(1.2);
+        await until(() => pictures().hidden, 'the video shows');
+      }, 20_000);
+    });
+
+    it('goes on in the same place when the file takes over from the link', async () => {
+      await open();
+      drag(100);
+      await until(() => Math.abs(video().currentTime - 1) < 0.02, 'the drag has ended');
+      show(UNEVEN.url + '#2');
+      // The finger is still down, and the timeline stays with it
+      timeline().scrollLeft = 122;
+      timeline().dispatchEvent(new Event('scroll'));
+      await until(() => video().readyState >= 2 && Math.abs(video().currentTime - 1.22) < 0.02, 'it is there');
+      expect(video().paused).toBeTrue();
+      await wait(200);
+      expect(timeline().scrollLeft).toBeCloseTo(122, 0);
+      timeline().scrollLeft = 40;
+      timeline().dispatchEvent(new Event('scroll'));
+      await until(() => time().startsWith('0:00.40'), 'it still follows the finger');
+      expect(failures).toEqual([]);
+    });
+
+    describe('while the file takes over from the link', () => {
+      const there = () =>
+        until(() => video().readyState >= 2 && !video().seeking && !!fixture.nativeElement.querySelector('canvas[hidden]'), 'the file is there');
+
+      it('pauses when asked to', async () => {
+        await open();
+        button('Play').click();
+        await until(() => video().currentTime > 0.3, 'it plays');
+        show(UNEVEN.url + '#2');
+        button('Pause').click();
+        fixture.detectChanges();
+        expect(button('Play')).not.toBeNull();
+        await there();
+        await wait(300);
+        expect(video().paused).toBeTrue();
+      });
+
+      it('stays paused when the app leaves the screen', async () => {
+        await open();
+        button('Play').click();
+        await until(() => video().currentTime > 0.3, 'it plays');
+        show(UNEVEN.url + '#2');
+        const hidden = spyOnProperty(document, 'hidden').and.returnValue(true);
+        document.dispatchEvent(new Event('visibilitychange'));
+        hidden.and.returnValue(false);
+        await there();
+        await wait(300);
+        expect(video().paused).toBeTrue();
+      });
+
+      it('plays from where the user dragged to', async () => {
+        await open();
+        drag(100);
+        await until(() => Math.abs(video().currentTime - 1) < 0.02, 'the drag has ended');
+        show(UNEVEN.url + '#2');
+        drag(40);
+        button('Play').click();
+        await until(() => !video().paused && video().readyState >= 2 && video().currentTime > 0.4, 'it plays');
+        expect(video().currentTime).toBeLessThan(0.95);
+      });
+
+      it('makes the steps asked for once it is there', async () => {
+        await open();
+        drag(100);
+        await until(() => Math.abs(video().currentTime - 1) < 0.02, 'the drag has ended');
+        show(UNEVEN.url + '#2');
+        button('Forward 1 frame').click();
+        button('Forward 1 frame').click();
+        await until(() => time().startsWith('0:01.07'), '2 frames forward');
+      });
+    });
+
+    it('shows the video again when nothing is left to step to after a drag', async () => {
+      await open();
+      const cover = fixture.nativeElement.querySelector('canvas') as HTMLCanvasElement;
+      await until(() => (drag(199), !cover.hidden), 'a picture shows');
+      await until(() => cover.hidden && !video().seeking, 'the video took over');
+      timeline().dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }));
+      await wait(300);
+      drag(195);
+      drag(200);
+      button('Forward 1 frame').click();
+      await wait(1200);
+      fixture.detectChanges();
+      expect(cover.hidden).toBeTrue();
+    }, 20_000);
+
+    it('plays on when the file takes over from the link', async () => {
+      await open();
+      button('Play').click();
+      await until(() => video().currentTime > 0.5, 'it plays');
+      show(UNEVEN.url + '#2');
+      await until(() => video().readyState >= 2 && !video().paused && !video().seeking, 'it plays again');
+      expect(video().currentTime).toBeGreaterThan(0.45);
     });
 
     it('turns the sound on and off', () => {

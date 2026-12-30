@@ -15,11 +15,17 @@
   background: #000;
 }
 
-video {
+video,
+canvas {
   position: absolute;
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+// Taps go to the video
+canvas {
+  pointer-events: none;
 }
 
 ion-spinner {
