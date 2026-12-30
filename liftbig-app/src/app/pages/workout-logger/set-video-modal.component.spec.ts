@@ -20,9 +20,10 @@ describe('SetVideoModalComponent', () => {
     fixture.detectChanges();
   });
 
-  it('plays the video in the page, with controls and a name', () => {
+  it('plays the video in the page, with its own controls and a name', () => {
     expect(video()!.getAttribute('src')).toBe('data:video/mp4;base64,AAAA');
-    expect(video()!.controls).toBeTrue();
+    expect(video()!.controls).toBeFalse();
+    expect(fixture.nativeElement.querySelector('button[aria-label="Forward 1 frame"]')).not.toBeNull();
     expect(video()!.hasAttribute('playsinline')).toBeTrue();
     expect(video()!.getAttribute('aria-label')).toBe('Video of set 1');
     expect(fixture.nativeElement.querySelector('ion-title').textContent).toContain('Video of set 1');

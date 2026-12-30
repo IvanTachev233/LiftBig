@@ -1,0 +1,79 @@
+<div class="picture">
+  <video
+    #player
+    autoplay
+    [muted]="muted()"
+    playsinline
+    disablepictureinpicture
+    [src]="url()"
+    [attr.aria-label]="label()"
+    (loadstart)="onLoadStart()"
+    (loadedmetadata)="onLoaded()"
+    (play)="playing.set(true)"
+    (playing)="started = true; busy.set(false)"
+    (pause)="onPause()"
+    (waiting)="busy.set(true)"
+    (canplay)="busy.set(false)"
+    (seeking)="busy.set(true)"
+    (seeked)="busy.set(false)"
+    (timeupdate)="onTime()"
+    (error)="onError()"
+    (click)="toggle()"
+  ></video>
+  @if (busy()) {
+    <ion-spinner role="progressbar" aria-label="Loading video"></ion-spinner>
+  }
+</div>
+
+<div class="controls">
+  <p class="time num">
+    {{ clock(time()) }} <span>/ {{ clock(duration()) }}</span>
+  </p>
+  <app-video-timeline
+    [duration]="duration()"
+    [time]="time()"
+    (grabbed)="onGrabbed()"
+    (dragged)="onDragged($event)"
+    (keyed)="onKeyed($event)"
+  />
+  <div class="buttons">
+    <button type="button" aria-label="Back 5 frames" [disabled]="!duration()" (click)="step(-5)">
+      <b class="num">−5</b>
+    </button>
+    <button type="button" aria-label="Back 1 frame" [disabled]="!duration()" (click)="step(-1)">
+      <b class="num">−1</b>
+    </button>
+    <button
+      type="button"
+      class="play"
+      [attr.aria-label]="playing() ? 'Pause' : 'Play'"
+      [disabled]="!ready()"
+      (click)="toggle()"
+    >
+      <ion-icon [name]="playing() ? 'pause' : 'play'" aria-hidden="true"></ion-icon>
+    </button>
+    <button type="button" aria-label="Forward 1 frame" [disabled]="!duration()" (click)="step(1)">
+      <b class="num">+1</b>
+    </button>
+    <button type="button" aria-label="Forward 5 frames" [disabled]="!duration()" (click)="step(5)">
+      <b class="num">+5</b>
+    </button>
+  </div>
+  <div class="speed">
+    <span aria-hidden="true">Speed</span>
+    <input
+      type="range"
+      min="0.1"
+      max="1"
+      step="0.1"
+      value="1"
+      aria-label="Speed"
+      [attr.aria-valuetext]="speed() + 'x'"
+      (input)="setSpeed($event)"
+    />
+    <span class="num" aria-hidden="true">{{ speed() }}x</span>
+    <button type="button" [attr.aria-label]="muted() ? 'Turn sound on' : 'Turn sound off'" (click)="muted.set(!muted())">
+      <ion-icon [name]="muted() ? 'volume-mute-outline' : 'volume-high-outline'" aria-hidden="true"></ion-icon>
+    </button>
+  </div>
+</div>
