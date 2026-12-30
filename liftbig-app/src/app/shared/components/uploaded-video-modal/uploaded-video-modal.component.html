@@ -20,16 +20,20 @@
       </div>
     }
     <div class="picture" [class.away]="message()">
-      @if (link() || still()) {
+      @if (keepsCopies && state() === 'loading') {
+        <app-video-progress [still]="still()" [progress]="progress()" />
+      }
+      @if (link() || (still() && !keepsCopies)) {
         <app-video-player
           [class.away]="state() !== 'playing' && !!link()"
           [url]="link()"
           [still]="still()"
+          [pictures]="pictures()"
           [label]="text.full"
           (failed)="onFailed($event)"
         />
       }
-      @if (state() === 'loading' && (link() || !still())) {
+      @if (state() === 'loading' && !keepsCopies && (link() || !still())) {
         <ion-spinner role="progressbar" aria-label="Loading video"></ion-spinner>
       }
     </div>

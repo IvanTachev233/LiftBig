@@ -15,6 +15,7 @@ import { VIDEO_STILLS } from '../../../core/video-stills';
 import { FakeVideoStills } from '../../../core/video-stills.testing';
 import { PlaybackLink, UploadedVideo, VideosService } from '../../../core/videos.service';
 import { VideoDeletionService } from '../../video-deletion.service';
+import { pictureFile } from '../video-player/video-pictures.testing';
 import { VideoPlayerComponent } from '../video-player/video-player.component';
 import { UploadedVideoModalComponent } from './uploaded-video-modal.component';
 
@@ -318,84 +319,231 @@ describe('UploadedVideoModalComponent', () => {
     expect(video()!.poster).toBe('http://localhost/stills/v1.jpg');
   });
 
-  describe('a copy on the phone', () => {
+  describe('on a phone, which gets the whole video first', () => {
+    const COPY = 'http://localhost/copies/v1.mp4';
     const src = () => video()?.getAttribute('src');
+    const progress = () => el().querySelector('app-video-progress [role="progressbar"]');
+    const status = () => el().querySelector('app-video-progress')?.textContent?.trim().replace(/\s+/g, ' ');
+    const tell = (percent: number) => {
+      copies.tell(percent);
+      fixture.detectChanges();
+    };
+    const pictures = () => (player().componentInstance as VideoPlayerComponent).pictures();
+    /** Opens it and lets the download begin */
+    const begin = async () => {
+      open();
+      await settle();
+      answer('AAAA');
+    };
+    /** Until the pictures were read, or could not be made */
+    const played = async () => {
+      for (let tries = 0; !video() && tries < 50; tries++) await settle();
+    };
 
     beforeEach(() => (copies.available = true));
 
-    it('is played without asking for a link, also offline', async () => {
-      copies.kept.set('v1', 'http://localhost/copies/v1.mp4');
-      open();
+    it('shows the still and how far it is, and never plays the link', async () => {
+      stills.add('v1');
+      await begin();
+      expect(copies.download.calls.mostRecent().args.slice(0, 2)).toEqual(['v1', 'data:video/mp4;base64,AAAA']);
       await settle();
-      expect(src()).toBe('http://localhost/copies/v1.mp4');
+      expect(video()).toBeNull();
+      expect(el().querySelector('app-video-progress img')!.getAttribute('src')).toBe('http://localhost/stills/v1.jpg');
+      tell(43);
+      expect(status()).toBe('Downloading video 43%');
+      expect(progress()!.getAttribute('aria-valuenow')).toBe('43');
+      expect(progress()!.getAttribute('aria-label')).toBe('Downloading video');
+      expect(el().querySelectorAll('[role="progressbar"]').length).toBe(1);
+    });
+
+    it('makes its pictures before the player opens', async () => {
+      copies.pack = await pictureFile([0, 0.5]);
+      let ready!: () => void;
+      const made = new Promise<void>((resolve) => (ready = resolve));
+      copies.pictures.and.callFake(async (_id, _file, onPercent) => {
+        copies.tell = onPercent;
+        await made;
+        return copies.pack!;
+      });
+      await begin();
+      copies.arrive(COPY);
+      await settle();
+      expect(copies.pictures.calls.mostRecent().args.slice(0, 2)).toEqual(['v1', undefined]);
+      expect(video()).toBeNull();
+      tell(60);
+      expect(status()).toBe('Preparing video 60%');
+      ready();
+      await played();
+      expect(src()).toBe(COPY);
+      expect(pictures()).not.toBeNull();
+      expect(progress()).toBeNull();
+    });
+
+    it('plays without pictures when they can not be made', async () => {
+      await begin();
+      copies.arrive(COPY);
+      await played();
+      expect(src()).toBe(COPY);
+      expect(pictures()).toBeNull();
+      expect(alert()).toBeNull();
+    });
+
+    it('needs no link once it is here, also offline', async () => {
+      copies.kept.set('v1', COPY);
+      copies.pack = await pictureFile([0]);
+      open();
+      await played();
+      expect(src()).toBe(COPY);
+      expect(pictures()).not.toBeNull();
       expect(videos.playback).not.toHaveBeenCalled();
     });
 
-    it('is made while the link plays, and takes over from it', async () => {
-      open();
-      await settle();
-      answer('AAAA');
-      expect(copies.download).toHaveBeenCalledOnceWith('v1', 'data:video/mp4;base64,AAAA');
-      const element = video();
-      copies.arrive('http://localhost/copies/v1.mp4');
-      await settle();
-      expect(src()).toBe('http://localhost/copies/v1.mp4');
-      expect(video()).toBe(element);
-    });
-
-    it('leaves the link playing when it breaks off, and goes on with the next link', async () => {
-      open();
-      await settle();
-      answer('AAAA');
+    it('goes on by itself with a new link after the old one ran out', async () => {
+      await begin();
+      tell(0);
+      tell(30);
       copies.breakOff();
       await settle();
-      expect(src()).toBe('data:video/mp4;base64,AAAA');
       expect(alert()).toBeNull();
-      breakOff(true);
+      expect(links.length).toBe(2);
+      expect(status()).toBe('Downloading video 30%');
       answer('BBBB');
+      // Not back to 0 until the phone tells again
+      expect(status()).toBe('Downloading video 30%');
+      expect(copies.download.calls.mostRecent().args[1]).toBe('data:video/mp4;base64,BBBB');
+      copies.arrive(COPY);
+      await played();
+      expect(src()).toBe(COPY);
+    });
+
+    it('says so when the download stops, and goes on when asked', async () => {
+      await begin();
+      tell(30);
+      copies.breakOff();
+      await settle();
+      expect(links.length).toBe(1);
+      expect(alert()).toBe('The download stopped. Try again to go on from where it was.');
+      expect(video()).toBeNull();
+      button('Try again')!.click();
+      answer('BBBB');
+      expect(alert()).toBeNull();
       expect(copies.download).toHaveBeenCalledTimes(2);
     });
 
-    it('is only asked for once while it is on its way', async () => {
-      open();
+    it('says that there is no connection when that is why it stopped', async () => {
+      await begin();
+      TestBed.inject(OutboxService).online.set(false);
+      copies.breakOff();
       await settle();
-      answer('AAAA');
-      breakOff(true);
-      answer('BBBB');
-      expect(copies.download).toHaveBeenCalledTimes(1);
+      expect(alert()).toContain("You're offline");
     });
 
-    it('is given up for a link when it does not play, e.g. because Android cleared it', async () => {
-      copies.kept.set('v1', 'http://localhost/copies/v1.mp4');
-      open();
+    it('says so when the phone is full, and plays no link instead', async () => {
+      await begin();
+      copies.breakOff('NO_ROOM');
       await settle();
+      expect(alert()).toBe(
+        "There isn't enough free space on this phone for this video. Free up some space, then try again.",
+      );
+      expect(video()).toBeNull();
+      expect(button('Try again')).toBeDefined();
+    });
+
+    it('gets it again when it does not play, e.g. because Android cleared it, but only once', async () => {
+      copies.kept.set('v1', COPY);
+      open();
+      await played();
+      const element = video();
       breakOff(false);
       expect(alert()).toBeNull();
-      answer('AAAA');
-      expect(src()).toBe('data:video/mp4;base64,AAAA');
-      expect(copies.download).not.toHaveBeenCalled();
-      // So the next time gets a new one
+      // So nothing of the old one is used
       expect(copies.remove).toHaveBeenCalledOnceWith('v1');
-      breakOff(false);
-      answer('BBBB');
+      answer('AAAA');
+      copies.arrive(`${COPY}?2`);
+      await settle();
+      await settle();
+      expect(src()).toBe(`${COPY}?2`);
+      // The same element, so it knows its place and its sound
+      expect(video()).toBe(element);
       breakOff(false);
       expect(alert()).toContain("can't be played");
+      expect(links.length).toBe(1);
+
+      button('Try again')!.click();
+      expect(copies.remove).toHaveBeenCalledTimes(2);
+      expect(links.length).toBe(2);
     });
 
-    it('is no longer waited for when the player closes', async () => {
+    it('tells the phone when the user leaves, from which its day is counted', async () => {
+      copies.kept.set('v1', COPY);
       open();
+      await played();
+      expect(copies.stop).not.toHaveBeenCalled();
+      fixture.destroy();
+      expect(copies.stop).toHaveBeenCalledOnceWith('v1');
+    });
+
+    it('shows that something happens before the phone tells how far it is', () => {
+      open();
+      expect(el().querySelector('app-video-progress ion-spinner')!.getAttribute('aria-label')).toBe('Loading video');
+      expect(el().querySelectorAll('[role="progressbar"]').length).toBe(1);
+    });
+
+    for (const deleted of [true, false]) {
+      it(`${deleted ? 'opens no player for' : 'goes on with'} a video that ${deleted ? 'is' : 'was not'} deleted meanwhile`, async () => {
+        let answered!: (deleted: boolean) => void;
+        deletion.delete.and.returnValue(new Promise((resolve) => (answered = resolve)));
+        copies.kept.set('v1', COPY);
+        open();
+        deleteButton()!.click();
+        for (let i = 0; i < 5; i++) await settle();
+        expect(video()).toBeNull();
+        answered(deleted);
+        for (let i = 0; i < 5; i++) await settle();
+        expect(src()).toBe(deleted ? undefined : COPY);
+      });
+    }
+
+    it('asks for no new link when the video is deleted during its download', async () => {
+      let answered!: (deleted: boolean) => void;
+      deletion.delete.and.returnValue(new Promise((resolve) => (answered = resolve)));
+      await begin();
+      tell(0);
+      tell(30);
+      deleteButton()!.click();
+      copies.breakOff();
       await settle();
-      answer('AAAA');
+      answered(true);
+      await settle();
+      await settle();
+      expect(links.length).toBe(1);
+      expect(alert()).toBeNull();
+    });
+
+    it('stops the download when the player closes', async () => {
+      await begin();
       fixture.destroy();
       expect(copies.stop).toHaveBeenCalledOnceWith('v1');
       copies.breakOff();
-      await settle();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(links.length).toBe(1);
     });
 
     it('asks for nothing when the player closed before it knew', async () => {
       open();
       fixture.destroy();
       await new Promise((resolve) => setTimeout(resolve));
+      expect(videos.playback).not.toHaveBeenCalled();
+    });
+
+    it('also makes pictures of a video that is only on this phone', async () => {
+      clips.set([{ videoId: 'v1', setId: 's1', file: 'a.mp4' }]);
+      copies.pack = await pictureFile([0]);
+      open(VIDEO, undefined, 'data:video/mp4;base64,AAAA');
+      await played();
+      expect(copies.pictures.calls.mostRecent().args.slice(0, 2)).toEqual(['v1', 'a.mp4']);
+      expect(src()).toBe('data:video/mp4;base64,AAAA');
+      expect(pictures()).not.toBeNull();
       expect(videos.playback).not.toHaveBeenCalled();
     });
   });

@@ -586,7 +586,12 @@ describe('WorkoutLoggerPage, filming a set', () => {
       expect(modals.create).toHaveBeenCalledTimes(1);
       const { component, componentProps } = modals.create.calls.mostRecent().args[0];
       expect(component).toBe(SetVideoModalComponent);
-      expect(componentProps).toEqual({ title: 'Video of set 1', url: 'http://localhost/clips/clip-1.mp4' });
+      expect(componentProps).toEqual({
+        title: 'Video of set 1',
+        url: 'http://localhost/clips/clip-1.mp4',
+        videoId: videoIdOf(clip('sq-s1')!),
+        file: 'clip-1.mp4',
+      });
       expect(recorder.record).not.toHaveBeenCalled();
       expect(clip('sq-s1')).toBeDefined();
     });
@@ -599,6 +604,8 @@ describe('WorkoutLoggerPage, filming a set', () => {
       expect(modals.create.calls.mostRecent().args[0].componentProps).toEqual({
         title: 'Video of set 1',
         url: 'http://localhost/clips/clip-1.mp4',
+        videoId: id,
+        file: 'clip-1.mp4',
         still: `http://localhost/stills/${id}.jpg`,
       });
     });

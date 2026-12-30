@@ -1,5 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { UNEVEN } from './video-frames.fixture';
+import { VideoPictures } from './video-pictures';
+import { pictureFile } from './video-pictures.testing';
 import { VideoPlayerComponent } from './video-player.component';
 
 describe('VideoPlayerComponent', () => {
@@ -142,6 +144,10 @@ describe('VideoPlayerComponent', () => {
     const setSpeed = (value: string) => {
       speed().value = value;
       speed().dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+    const givePictures = async () => {
+      fixture.componentRef.setInput('pictures', await VideoPictures.open(await pictureFile(UNEVEN.frames)));
       fixture.detectChanges();
     };
     /** A real video, stopped at its start */
@@ -407,19 +413,9 @@ describe('VideoPlayerComponent', () => {
 
     describe('dragging with small pictures', () => {
       const pictures = () => fixture.nativeElement.querySelector('canvas') as HTMLCanvasElement;
-      const collected = async () => {
-        // It goes through these 2 seconds at twice the speed
-        await until(() => (drag(100), !pictures().hidden), 'a picture shows');
-        await wait(1500);
-        fixture.detectChanges();
-        drag(20);
-        await wait(40);
-        await until(() => pictures().hidden && !video().seeking, 'the video took over');
-      };
-
       it('shows them at once, and the video itself where the drag ends', async () => {
         await open();
-        await collected();
+        await givePictures();
         const before = video().currentTime;
         for (const to of [60, 90, 122]) {
           drag(to);
@@ -433,9 +429,39 @@ describe('VideoPlayerComponent', () => {
         expect(time()).toContain('0:01.22');
       }, 20_000);
 
+      it('has one from the first drag on, also where the video never was', async () => {
+        await open();
+        await givePictures();
+        drag(190);
+        await until(() => !pictures().hidden, 'a picture shows');
+        expect(video().currentTime).toBe(0);
+      });
+
+      it("doesn't say that it loads while one shows", async () => {
+        const loading = () => fixture.nativeElement.querySelector('[aria-label="Loading video"]');
+        await open();
+        await givePictures();
+        drag(60);
+        await until(() => !pictures().hidden, 'a picture shows');
+        fire('seeking', 'waiting');
+        fixture.detectChanges();
+        expect(loading()).toBeNull();
+        await until(() => pictures().hidden, 'the video took over');
+        fire('waiting');
+        fixture.detectChanges();
+        expect(loading()).not.toBeNull();
+      });
+
+      it('moves the video itself without them', async () => {
+        await open();
+        drag(122);
+        await until(() => Math.abs(video().currentTime - 1.22) < 0.01, 'the video is there');
+        expect(pictures().hidden).toBeTrue();
+      });
+
       it('steps and plays from where the drag was, however soon', async () => {
         await open();
-        await collected();
+        await givePictures();
         drag(122);
         button('Forward 5 frames').click();
         await until(() => time().startsWith('0:01.40'), '5 frames forward');
@@ -521,6 +547,7 @@ describe('VideoPlayerComponent', () => {
 
     it('shows the video again when nothing is left to step to after a drag', async () => {
       await open();
+      await givePictures();
       const cover = fixture.nativeElement.querySelector('canvas') as HTMLCanvasElement;
       await until(() => (drag(199), !cover.hidden), 'a picture shows');
       await until(() => cover.hidden && !video().seeking, 'the video took over');
