@@ -16,9 +16,10 @@
   padding: 12px 0;
 }
 
-// Keeps the place for a still image (LB-R04c)
+// A still image of the video, or an icon until there is one
 .video-tile {
   display: grid;
+  overflow: hidden;
   flex: none;
   place-items: center;
   width: 48px;
@@ -31,6 +32,12 @@
   ion-icon {
     width: 24px;
     height: 24px;
+  }
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 }
 
@@ -58,6 +65,11 @@
   line-height: 1.4;
   color: var(--text-2);
 
+  // global.scss gives every span the plain text colour
+  span {
+    color: inherit;
+  }
+
   .num {
     font-size: 17px;
     line-height: 1.2;
@@ -70,6 +82,27 @@
   width: 18px;
   height: 18px;
   color: var(--icon-muted);
+}
+
+.note {
+  display: flex;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  font-size: 13px;
+  line-height: 1.4;
+
+  ion-icon {
+    flex: none;
+    font-size: 20px;
+    color: var(--text-2);
+  }
+}
+
+.retry {
+  margin: 0 0 8px;
 }
 
 .problem {

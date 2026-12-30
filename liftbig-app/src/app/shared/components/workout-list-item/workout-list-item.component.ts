@@ -2,7 +2,8 @@ import { Component, EventEmitter, Input, Output, TemplateRef, ViewChild, inject 
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { IonicModule } from '@ionic/angular';
-import { SetClipsService, theirVideos } from '../../../core/set-clips.service';
+import { theirVideos } from '../../../core/set-clips.service';
+import { SetUploadsService } from '../../../core/set-uploads.service';
 import { Workout, isPlanLocked, workoutSource } from '../../../core/workout.service';
 import { WeightUnitService } from '../../../core/weight-unit.service';
 import { ConfirmSheetService } from '../../ui/confirm-sheet.component';
@@ -37,7 +38,7 @@ export class WorkoutListItemComponent {
 
   readonly units = inject(WeightUnitService);
   private confirmSheet = inject(ConfirmSheetService);
-  private clips = inject(SetClipsService);
+  private uploads = inject(SetUploadsService);
 
   @ViewChild('row') row!: TemplateRef<unknown>;
 
@@ -67,7 +68,7 @@ export class WorkoutListItemComponent {
   async requestDelete() {
     if (this.confirming || this.isLocked) return;
     const logged = needsDeleteConfirm(this.workout);
-    const videos = this.clips.countForWorkout(this.workout.id);
+    const videos = this.uploads.countForWorkout(this.workout.id);
     if (logged || videos) {
       this.confirming = true;
       const confirmed = await this.confirmSheet

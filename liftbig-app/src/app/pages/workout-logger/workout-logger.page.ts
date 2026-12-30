@@ -656,11 +656,19 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     // A card keeps at least 1 set; delete the exercise to drop it
     const removable = () => this.cards.find((c) => c.sets.length > 1 && c.sets.includes(set));
     if (!removable()) return;
+    const onPhone = this.clips.forSet(set.id);
+    const uploaded = this.uploads.uploadedOf(set.id);
+    const message =
+      onPhone && uploaded
+        ? 'Its video on this phone and its uploaded video are deleted too.'
+        : onPhone
+          ? 'Its video is deleted from this phone too.'
+          : 'Its uploaded video is deleted too.';
     if (
-      this.hasClip(set) &&
+      this.hasVideo(set) &&
       !(await this.confirmSheet.confirm({
         title: 'Remove this set?',
-        message: 'Its video is deleted from this phone too.',
+        message,
         confirmLabel: 'Remove set',
       }))
     ) {
@@ -751,19 +759,20 @@ export class WorkoutLoggerPage implements OnInit, OnDestroy {
     void this.uploads.retry(set.id);
   }
 
-  hasClip(set?: LoggerSet): boolean {
-    return !!set && !!this.clips.forSet(set.id);
+  /** On this phone, or uploaded from it */
+  hasVideo(set?: LoggerSet): boolean {
+    return !!set && this.uploads.hasVideo(set.id);
   }
 
   /** "their video", "their 2 videos"; empty when the sets of these cards have none */
   private videosOf(cards: LoggerCard[]): string {
-    const count = cards.reduce((sum, card) => sum + card.sets.filter((set) => this.hasClip(set)).length, 0);
+    const count = cards.reduce((sum, card) => sum + card.sets.filter((set) => this.hasVideo(set)).length, 0);
     return count ? theirVideos(count) : '';
   }
 
   filmLabel(card: LoggerCard, set: LoggerSet | undefined, setNumber: number): string {
     const name = `set ${setNumber}, ${card.exerciseName}`;
-    return this.hasClip(set) ? `Video of ${name}, options` : `Record a video of ${name}`;
+    return this.hasVideo(set) ? `Video of ${name}, options` : `Add a video to ${name}`;
   }
 
   /**

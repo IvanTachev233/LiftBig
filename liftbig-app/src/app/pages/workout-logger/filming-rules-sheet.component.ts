@@ -5,16 +5,16 @@ import { ANALYSED_LIFTS } from '../../shared/analysed-lift';
 import { BottomSheetComponent } from '../../shared/ui/bottom-sheet.component';
 
 /**
- * The filming rules, shown before the first recording and again when the user
- * can upload videos; they follow § 6 of the Terms of Use. A change of wording needs a new RULES_VERSION
+ * The filming rules, shown before the first video, recorded or chosen from the
+ * phone, and again when the user can upload videos; they follow § 6 of the Terms of Use. A change of wording needs a new RULES_VERSION
  * (set-clips.service.ts). Confirms when accepted.
  */
 @Component({
   selector: 'app-filming-rules-sheet',
   template: `
     <app-bottom-sheet
-      title="Before you film"
-      helper="Your phone asks for the camera and the microphone the first time. A video is at most 60 seconds."
+      title="Before you add a video"
+      helper="A video is at most 60 seconds. Your phone asks for the camera and the microphone the first time you record."
       primaryLabel="I understand"
       (primary)="accept()"
     >
@@ -23,6 +23,9 @@ import { BottomSheetComponent } from '../../shared/ui/bottom-sheet.component';
         <li>Don't film anyone under 18.</li>
         <li>Follow your gym's rules on filming, and never film in changing rooms or other private areas.</li>
       </ul>
+      @if (analysis()) {
+        <p class="filming-note">The same rules go for a video you choose from your phone.</p>
+      }
       @if (analysis()) {
         <p class="filming-note">
           A video stays on this phone unless you upload it. Once it is uploaded, it is removed from this phone.

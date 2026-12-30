@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
-import { ModalController, ToastController } from '@ionic/angular';
+import { ModalController, ToastController, LoadingController } from '@ionic/angular';
 import { defer, of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth.service';
@@ -13,6 +13,8 @@ import { FakeOutboxPlatform, InstantOutbox } from '../../core/outbox.testing';
 import { SetClipsService } from '../../core/set-clips.service';
 import { SET_RECORDER } from '../../core/set-recorder';
 import { FakeSetRecorder, recording } from '../../core/set-recorder.testing';
+import { VIDEO_UPLOADER } from '../../core/video-uploader';
+import { FakeVideoUploader } from '../../core/video-uploader.testing';
 import { Exercise, Workout } from '../../core/workout.service';
 import { LOGGER_IONIC_TAGS, loadIonicElements } from '../../shared/ionic.testing';
 import { BottomSheetService } from '../../shared/ui/bottom-sheet.service';
@@ -32,6 +34,8 @@ describe('WorkoutLoggerPage, filming a set', () => {
   let fixture: ComponentFixture<WorkoutLoggerPage>;
   let http: HttpTestingController;
   let recorder: FakeSetRecorder;
+  let phone: FakeVideoUploader;
+  let loading: jasmine.SpyObj<HTMLIonLoadingElement>;
   let sheet: jasmine.SpyObj<BottomSheetService>;
   let menu: jasmine.SpyObj<OverflowMenuService>;
   let confirmSheet: jasmine.SpyObj<ConfirmSheetService>;
@@ -45,10 +49,14 @@ describe('WorkoutLoggerPage, filming a set', () => {
   beforeEach(() => {
     query = { id: 'w1' };
     recorder = new FakeSetRecorder();
+    phone = new FakeVideoUploader();
+    phone.available = false;
+    loading = jasmine.createSpyObj('HTMLIonLoadingElement', { present: Promise.resolve(), dismiss: Promise.resolve(true) });
     sheet = jasmine.createSpyObj('BottomSheetService', ['open']);
     sheet.open.and.resolveTo({ role: 'confirm' });
     menu = jasmine.createSpyObj('OverflowMenuService', ['open']);
-    menu.open.and.resolveTo(null);
+    // Record on a set without a video; the menu of one that has a video is closed
+    menu.open.and.callFake(async (actions) => (actions.some(({ id }) => id === 'delete') ? null : 'film'));
     confirmSheet = jasmine.createSpyObj('ConfirmSheetService', ['confirm']);
     confirmSheet.confirm.and.resolveTo(true);
     toasts = jasmine.createSpyObj('ToastController', ['create']);
@@ -74,6 +82,8 @@ describe('WorkoutLoggerPage, filming a set', () => {
         { provide: OutboxService, useClass: InstantOutbox },
         { provide: OUTBOX_PLATFORM, useValue: new FakeOutboxPlatform() },
         { provide: SET_RECORDER, useValue: recorder },
+        { provide: LoadingController, useValue: { create: async () => loading } },
+        { provide: VIDEO_UPLOADER, useValue: phone },
       ],
     });
     TestBed.overrideComponent(WorkoutLoggerPage, {
@@ -140,7 +150,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
   describe('the record button', () => {
     it('shows on every set, with a name that says which set', () => {
       openLogger();
-      expect(names()).toEqual(['Record a video of set 1, Back Squat', 'Record a video of set 2, Back Squat']);
+      expect(names()).toEqual(['Add a video to set 1, Back Squat', 'Add a video to set 2, Back Squat']);
     });
 
     it('shows on the sets of a coach workout too', () => {
@@ -156,10 +166,10 @@ describe('WorkoutLoggerPage, filming a set', () => {
     it("shows on every exercise, a coach's own included", () => {
       openLogger({ exercises: [BENCH, OWN] });
       expect(names()).toEqual([
-        'Record a video of set 1, Bench Press',
-        'Record a video of set 2, Bench Press',
-        'Record a video of set 1, Sled push',
-        'Record a video of set 2, Sled push',
+        'Add a video to set 1, Bench Press',
+        'Add a video to set 2, Bench Press',
+        'Add a video to set 1, Sled push',
+        'Add a video to set 2, Sled push',
       ]);
     });
 
@@ -174,7 +184,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
     it('shows the filming rules before the first recording only', async () => {
       openLogger();
       recorder.record.and.callFake(async () => {
-        expect(sheet.open).toHaveBeenCalledOnceWith(FilmingRulesSheetComponent, { label: 'Before you film' });
+        expect(sheet.open).toHaveBeenCalledOnceWith(FilmingRulesSheetComponent, { label: 'Before you add a video' });
         return recording();
       });
       await tapRecord(0);
@@ -200,7 +210,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
       await tapRecord(1);
       expect(clip('sq-s2')).toEqual(jasmine.objectContaining({ workoutId: 'w1', file: 'clip-1.mp4' }));
       expect(clip('sq-s1')).toBeUndefined();
-      expect(names()).toEqual(['Record a video of set 1, Back Squat', 'Video of set 2, Back Squat, options']);
+      expect(names()).toEqual(['Add a video to set 1, Back Squat', 'Video of set 2, Back Squat, options']);
       expect(messages()).toEqual(['Video saved for set 2']);
     });
 
@@ -248,7 +258,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
       await tapRecord();
       expect(messages()).toEqual([jasmine.stringContaining('needs the camera') as never]);
       expect(recorder.record).not.toHaveBeenCalled();
-      expect(names()[0]).toBe('Record a video of set 1, Back Squat');
+      expect(names()[0]).toBe('Add a video to set 1, Back Squat');
     });
 
     it('says why when the clip is over the limit, and links nothing', async () => {
@@ -256,7 +266,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
       openLogger();
       await tapRecord();
       expect(messages()).toEqual([jasmine.stringContaining('60 seconds') as never]);
-      expect(names()[0]).toBe('Record a video of set 1, Back Squat');
+      expect(names()[0]).toBe('Add a video to set 1, Back Squat');
     });
 
     it('says nothing when the camera is closed without filming', async () => {
@@ -296,7 +306,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
     it('has the button before the set is ticked', () => {
       openLogger();
       addExercise(null, null);
-      expect(names()[last()]).toBe('Record a video of set 1, Bench Press');
+      expect(names()[last()]).toBe('Add a video to set 1, Bench Press');
     });
 
     it("has no button where the app can't film", () => {
@@ -363,7 +373,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
       await tapRecord(last());
       http.expectOne({ method: 'PATCH', url: `${workoutsUrl}/w1` }).flush({});
       expect(card.sets.map((set) => set.made)).toEqual([null]);
-      expect(names()[last()]).toBe('Record a video of set 1, Bench Press');
+      expect(names()[last()]).toBe('Add a video to set 1, Bench Press');
     });
 
     it("keeps the set, not logged, when the rules aren't accepted", async () => {
@@ -429,6 +439,117 @@ describe('WorkoutLoggerPage, filming a set', () => {
     });
   });
 
+  describe('choosing how to add a video', () => {
+    const offered = () => menu.open.calls.mostRecent().args[0].map((action) => action.text);
+    const pick = () => menu.open.and.resolveTo('pick');
+
+    beforeEach(() => (phone.available = true));
+
+    it('offers both ways on a set without a video, and nothing happens when closed', async () => {
+      openLogger();
+      menu.open.and.resolveTo(null);
+      await tapRecord();
+      expect(offered()).toEqual(['Upload from phone', 'Record video']);
+      expect(menu.open.calls.mostRecent().args[1]).toBe('Add a video to set 1');
+      expect(sheet.open).not.toHaveBeenCalled();
+      expect(recorder.record).not.toHaveBeenCalled();
+      expect(recorder.pick).not.toHaveBeenCalled();
+    });
+
+    it("opens the camera at once for a user who can't upload", async () => {
+      openLogger({ vision: false });
+      await tapRecord();
+      expect(menu.open).not.toHaveBeenCalled();
+      expect(recorder.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('links the chosen video to the set, without asking for the camera', async () => {
+      openLogger();
+      pick();
+      await tapRecord(1);
+      expect(recorder.allowCamera).not.toHaveBeenCalled();
+      expect(clip('sq-s2')).toEqual(
+        jasmine.objectContaining({
+          workoutId: 'w1',
+          file: 'picked-1.mp4',
+          exerciseName: 'Back Squat',
+          weight: 100,
+          reps: 5,
+          recordedAt: '2026-12-20T09:00:00.000Z',
+        }),
+      );
+      expect(messages()).toEqual(['Video saved for set 2. To upload it, tap the video button again']);
+      expect(names()[1]).toBe('Video of set 2, Back Squat, options');
+    });
+
+    it('shows the rules once, whichever way comes first', async () => {
+      openLogger();
+      pick();
+      await tapRecord(0);
+      expect(sheet.open).toHaveBeenCalledTimes(1);
+      menu.open.and.resolveTo('film');
+      await tapRecord(1);
+      expect(sheet.open).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens no picker when the rules aren't accepted", async () => {
+      openLogger();
+      pick();
+      sheet.open.and.resolveTo({ role: 'cancel' });
+      await tapRecord();
+      expect(recorder.pick).not.toHaveBeenCalled();
+    });
+
+    it('shows that it is busy only until the video is copied', async () => {
+      openLogger();
+      pick();
+      recorder.pick.and.callFake(async () => {
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(loading.present).toHaveBeenCalledTimes(1);
+        expect(loading.dismiss).not.toHaveBeenCalled();
+        throw { code: 'FAILED' };
+      });
+      await tapRecord();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(loading.dismiss).toHaveBeenCalledTimes(1);
+    });
+
+    it('says nothing when the picker is closed without a choice', async () => {
+      openLogger();
+      pick();
+      recorder.nextPicked = null;
+      await tapRecord();
+      expect(clip('sq-s1')).toBeUndefined();
+      expect(messages()).toEqual([]);
+    });
+
+    for (const [code, text] of [
+      ['TOO_LONG', 'longer than 60 seconds'],
+      ['TOO_LARGE', 'larger than 200 MB'],
+      ['UNREADABLE', "can't use that video"],
+      ['NO_SPACE', 'Not enough space'],
+      ['FAILED', "Couldn't copy the video"],
+    ]) {
+      it(`says why a video is refused (${code}), and links nothing`, async () => {
+        openLogger();
+        pick();
+        recorder.nextPicked = { code };
+        await tapRecord();
+        expect(clip('sq-s1')).toBeUndefined();
+        expect(messages().pop()).toContain(text);
+      });
+    }
+
+    it('replaces the video of a set that has one', async () => {
+      openLogger();
+      await tapRecord();
+      pick();
+      await tapRecord();
+      expect(clip('sq-s1')?.file).toBe('picked-1.mp4');
+      expect(recorder.files).toEqual(new Set(['picked-1.mp4']));
+    });
+  });
+
   describe('a set that has a video', () => {
     beforeEach(async () => {
       openLogger();
@@ -440,7 +561,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
       await tapRecord();
       expect(menu.open.calls.mostRecent().args[0].map((a) => a.text)).toEqual([
         'Watch video',
-        'Film again',
+        'Record again',
         'Delete video',
       ]);
       expect(recorder.record).not.toHaveBeenCalled();
@@ -482,7 +603,7 @@ describe('WorkoutLoggerPage, filming a set', () => {
       await tapRecord();
       expect(clip('sq-s1')).toBeUndefined();
       expect(recorder.files.size).toBe(0);
-      expect(names()[0]).toBe('Record a video of set 1, Back Squat');
+      expect(names()[0]).toBe('Add a video to set 1, Back Squat');
     });
 
     /** Taps or fully swipes the Remove button of set 1 */

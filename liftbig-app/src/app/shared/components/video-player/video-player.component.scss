@@ -1,0 +1,126 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  // Never as wide as the timeline's strip
+  overflow: hidden;
+}
+
+.picture {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  // Black around the picture in both themes
+  background: #000;
+}
+
+video {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+ion-spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  color: #fff;
+  // Most jumps are over before it would show
+  animation: appear 0s 0.4s both;
+  pointer-events: none;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+.controls {
+  flex: none;
+  background: var(--bg);
+}
+
+.time {
+  margin: 0;
+  padding: 6px 0;
+  font-size: 17px;
+  text-align: center;
+
+  span {
+    color: var(--text-2);
+  }
+}
+
+.buttons,
+.speed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px var(--gutter) 0;
+}
+
+button {
+  display: grid;
+  flex: 0 1 56px;
+  place-items: center;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 20px;
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.play {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 24px;
+}
+
+.speed {
+  padding-block: 4px;
+  font-size: 14px;
+
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
+  .num {
+    min-width: 32px;
+    font-size: 17px;
+  }
+
+  button {
+    flex: none;
+    width: 44px;
+    background: none;
+  }
+}
+
+// A phone on its side: the controls next to the picture
+@media (orientation: landscape) and (max-height: 500px) {
+  :host {
+    flex-direction: row;
+  }
+
+  .controls {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    width: 50%;
+    max-width: 340px;
+  }
+}

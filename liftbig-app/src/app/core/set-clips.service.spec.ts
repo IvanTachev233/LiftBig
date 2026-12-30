@@ -269,16 +269,6 @@ describe('SetClipsService', () => {
     expect(TestBed.inject(SetClipsService).forSet('s2')).toBeDefined();
   });
 
-  it("counts the signed-in user's videos of a workout", async () => {
-    const clips = await launch();
-    expect(clips.countForWorkout('w1')).toBe(0);
-    await film(clips, set1, 'a.mp4');
-    await film(clips, set2, 'b.mp4');
-    await film(clips, { setId: 's9', workoutId: 'w9' }, 'c.mp4');
-    expect(clips.countForWorkout('w1')).toBe(2);
-    expect((await launch('u2')).countForWorkout('w1')).toBe(0);
-  });
-
   it("deletes files with no link on start, but never another user's clips", async () => {
     await film(await launch('u1'), set1, 'mine.mp4');
     recorder.files.add('left-by-a-crash.mp4');

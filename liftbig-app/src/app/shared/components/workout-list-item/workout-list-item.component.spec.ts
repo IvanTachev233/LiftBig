@@ -7,7 +7,7 @@ import {
 import { Router, provideRouter } from '@angular/router';
 
 import { WorkoutListItemComponent } from './workout-list-item.component';
-import { SetClipsService } from '../../../core/set-clips.service';
+import { SetUploadsService } from '../../../core/set-uploads.service';
 import { Workout } from '../../../core/workout.service';
 import { WeightUnitService } from '../../../core/weight-unit.service';
 import { environment } from '../../../../environments/environment';
@@ -256,7 +256,7 @@ describe('WorkoutListItemComponent', () => {
       const message = () => sheetSpy.confirm.calls.mostRecent().args[0].message;
 
       beforeEach(() => {
-        videos = spyOn(TestBed.inject(SetClipsService), 'countForWorkout');
+        videos = spyOn(TestBed.inject(SetUploadsService), 'countForWorkout');
         videos.withArgs(workout.id).and.returnValue(2);
       });
 

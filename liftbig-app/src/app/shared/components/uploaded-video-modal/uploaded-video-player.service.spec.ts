@@ -34,7 +34,7 @@ describe('UploadedVideoPlayerService', () => {
     await settle();
     expect(modals.create).toHaveBeenCalledOnceWith({
       component: UploadedVideoModalComponent,
-      componentProps: { video: VIDEO, onGone: jasmine.any(Function) },
+      componentProps: { video: VIDEO, fileUrl: undefined, onGone: jasmine.any(Function) },
       htmlAttributes: { 'aria-label': 'Video of Snatch' },
     });
     close();

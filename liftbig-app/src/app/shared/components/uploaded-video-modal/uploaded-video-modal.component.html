@@ -14,7 +14,7 @@
     @if (message(); as message) {
       <div class="problem">
         <p role="alert">{{ message }}</p>
-        @if (state() !== 'gone') {
+        @if (state() !== 'gone' && !onPhone()) {
           <ion-button class="btn-secondary" (click)="tryAgain()">Try again</ion-button>
         }
       </div>
@@ -32,12 +32,12 @@
         <ion-spinner role="progressbar" aria-label="Loading video"></ion-spinner>
       }
     </div>
-    <!-- Nothing to add for a video that only has its time, which is the title -->
-    @if (longTitle || text.figures || text.date) {
-      <div class="details">
-        @if (longTitle) {
-          <span class="name">{{ text.title }}</span>
-        }
+    <div class="details">
+      @if (longTitle) {
+        <span class="name">{{ text.title }}</span>
+      }
+      <!-- Nothing to add for a video that only has its time, which is the title -->
+      @if (text.figures || text.date) {
         <span class="figures">
           @if (text.figures) {
             <span class="num">{{ text.figures }}</span>
@@ -46,7 +46,16 @@
             <span>{{ text.date }}</span>
           }
         </span>
-      </div>
-    }
+      }
+      @if (state() !== 'gone') {
+        <app-video-place [videoId]="video.id" />
+      }
+      @if (canDelete()) {
+        <button type="button" class="delete" (click)="delete()">
+          <ion-icon name="trash-outline" aria-hidden="true"></ion-icon>
+          Delete video
+        </button>
+      }
+    </div>
   </div>
 </ion-content>
