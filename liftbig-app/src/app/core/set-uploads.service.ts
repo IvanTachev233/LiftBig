@@ -1,12 +1,15 @@
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import type { PluginListenerHandle } from '@capacitor/core';
-import { Subscription, firstValueFrom, fromEvent } from 'rxjs';
+import { Subject, Subscription, firstValueFrom, fromEvent } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { AuthService } from './auth.service';
 import { OUTBOX_PLATFORM, OutboxEntry, OutboxService } from './outbox.service';
+import { ReadCacheService } from './read-cache.service';
 import { DroppedVideos, SetClip, SetClipsService, known } from './set-clips.service';
+import { VideoStillsService } from './video-stills.service';
 import { PhoneUpload, StartError, VIDEO_UPLOADER } from './video-uploader';
+import type { UploadedVideo } from './videos.service';
 import type { Workout } from './workout.service';
 
 /** What a set's row says about its video on the way to LiftBig */
@@ -33,6 +36,8 @@ interface SetUpload extends Pick<SetClip, 'setId' | 'workoutId' | 'file'> {
   handedOverAt?: number;
   /** Storage no longer knows the session, so the API has to make a new one */
   sessionGone?: boolean;
+  /** Of an uploaded video, for the player and the gallery; missing on one uploaded by an older version */
+  video?: UploadedVideo;
 }
 
 /** A video to delete at the API before the set can have another */
@@ -67,7 +72,6 @@ const MAX_FAILURES = 3;
 const SESSION_MS = 24 * 60 * 60_000;
 
 const NOT_STARTED = "Couldn't start the upload. Try again.";
-const ALREADY_SENT = 'This set already has an uploaded video. This one stays on this phone.';
 
 type FailedReason = 'not_allowed' | 'too_large' | 'has_video' | 'differs' | 'file_gone' | 'refused' | 'phone';
 
@@ -75,7 +79,7 @@ type FailedReason = 'not_allowed' | 'too_large' | 'has_video' | 'differs' | 'fil
 const FAILED: Record<FailedReason, { reason: string; retry: boolean }> = {
   not_allowed: { reason: "Your account can't upload videos.", retry: true },
   too_large: { reason: "The video is too large. It's still on this phone.", retry: false },
-  has_video: { reason: 'This set already has another video. This one is still on this phone.', retry: false },
+  has_video: { reason: "This set already has another video. If it's in your Gallery, delete it there, then try again.", retry: true },
   differs: { reason: 'LiftBig has another file for this video. This one is still on this phone.', retry: false },
   file_gone: { reason: 'The video is gone from this phone.', retry: false },
   refused: { reason: "LiftBig couldn't take the video.", retry: true },
@@ -95,6 +99,8 @@ const FAILED: Record<FailedReason, { reason: string; retry: boolean }> = {
  *
  * A set can have one video at the API. One that was announced and is no longer
  * wanted is therefore deleted there, before another of its set is announced.
+ * That goes for an uploaded video too, once the user wants another one uploaded
+ * in its place; until then it stays, and the clip waits on the phone.
  */
 @Injectable({ providedIn: 'root' })
 export class SetUploadsService implements OnDestroy {
@@ -104,12 +110,16 @@ export class SetUploadsService implements OnDestroy {
   private clips = inject(SetClipsService);
   private platform = inject(OUTBOX_PLATFORM);
   private phone = inject(VIDEO_UPLOADER);
+  private stills = inject(VideoStillsService);
+  private cache = inject(ReadCacheService);
 
   private uploads = signal<Record<string, Uploads>>({});
   // By set, only while the phone is sending
   private percents = signal<Record<string, number>>({});
   // By set, while the API can't be reached
   private waits = signal<Record<string, true>>({});
+  // Those that went from the API in this run
+  private deleted = signal<ReadonlySet<string>>(new Set());
   // Its own, since the outbox's can still be the old one when this hears of a change first
   private online = signal(true);
   private ready: Promise<boolean> | null = null;
@@ -137,6 +147,10 @@ export class SetUploadsService implements OnDestroy {
     return (userId && this.uploads()[userId]) || NONE;
   });
 
+  private arrivals = new Subject<UploadedVideo>();
+  /** Every video that has just arrived, while its set has it */
+  readonly arrived$ = this.arrivals.asObservable();
+
   constructor() {
     if (this.available) this.subscriptions.add(this.clips.dropped$.subscribe((dropped) => void this.drop(dropped)));
   }
@@ -149,10 +163,60 @@ export class SetUploadsService implements OnDestroy {
     void this.wake();
   }
 
-  /** Undefined for a set without a video the user wanted uploaded */
+  /** The set's uploaded video, also while a newer one waits on the phone to replace it */
+  uploadedOf(setId: string): { videoId: string; video?: UploadedVideo } | undefined {
+    return this.mine().uploads.find((u) => u.setId === setId && u.stage === 'uploaded');
+  }
+
+  /** Whether the user replaced or deleted the video: a list from before that may still have it */
+  isDiscarded(videoId: string): boolean {
+    return this.deleted().has(videoId) || this.mine().deletions.some((d) => d.videoId === videoId);
+  }
+
+  /** Whether the set has a video, on this phone or uploaded from it */
+  hasVideo(setId: string): boolean {
+    return !!this.clips.forSet(setId) || !!this.uploadedOf(setId);
+  }
+
+  /** How many of the workout's sets have a video, on this phone or uploaded from it */
+  countForWorkout(workoutId: string): number {
+    const sets = [...this.clips.mine(), ...this.mine().uploads.filter((u) => u.stage === 'uploaded')]
+      .filter((video) => video.workoutId === workoutId)
+      .map((video) => video.setId);
+    return new Set(sets).size;
+  }
+
+  /** Of the videos uploaded from this phone, as far as it knows */
+  uploadedIds(): string[] {
+    return this.mine().uploads.filter((u) => u.stage === 'uploaded').map((u) => u.videoId);
+  }
+
+  /** Those uploaded from this phone, for a gallery without a connection */
+  uploadedVideos(): UploadedVideo[] {
+    return this.mine().uploads.reduce<UploadedVideo[]>((all, { video }) => (video ? [...all, video] : all), []);
+  }
+
+  /** The video was deleted at the API, so its set has none any more */
+  async forgetVideo(videoId: string): Promise<void> {
+    this.noteDeleted(videoId);
+    const userId = this.userId();
+    if (!userId || !(await this.load())) return;
+    await this.change(
+      userId,
+      (all) =>
+        all.uploads.some((u) => u.videoId === videoId && u.stage === 'uploaded')
+          ? { ...all, uploads: all.uploads.filter((u) => u.videoId !== videoId || u.stage !== 'uploaded') }
+          : all,
+      true,
+    );
+  }
+
+  /** Of the video on the phone, or else of the uploaded one; undefined for one the user didn't want uploaded */
   forSet(setId: string): UploadStatus | undefined {
     const upload = this.mine().uploads.find((u) => u.setId === setId);
     if (!upload) return undefined;
+    const clip = this.clips.forSet(setId);
+    if (upload.stage === 'uploaded' && clip && clip.file !== upload.file) return undefined;
     if (upload.stage === 'uploaded') return { state: 'uploaded' };
     if (upload.stage === 'failed') return { state: 'failed', ...FAILED[upload.reason ?? 'refused'] };
     const waiting = !this.online() || !!this.waits()[setId];
@@ -171,7 +235,6 @@ export class SetUploadsService implements OnDestroy {
     if (!userId || !clip || !(await this.load())) return NOT_STARTED;
     const { workoutId, file } = clip;
     const earlier = this.find(userId, setId);
-    if (earlier?.stage === 'uploaded') return ALREADY_SENT;
     if (earlier?.file === file) {
       await this.retry(setId);
       return null;
@@ -182,11 +245,12 @@ export class SetUploadsService implements OnDestroy {
 
     const upload: SetUpload = { setId, workoutId, file, videoId, title, stage: 'uploading', failures: 0 };
     const stored = await this.change(userId, (all) => {
-      const rest = without(all, (u) => u.setId === setId);
+      const rest = without(all, (u) => u.setId === setId, true);
       return { ...rest, uploads: [...rest.uploads, upload] };
     });
     if (!stored) return NOT_STARTED;
     this.settle(setId);
+    if (earlier) void this.stills.remove([earlier.videoId], userId);
     void this.phone
       .allowNotifications()
       .catch(() => undefined)
@@ -209,6 +273,10 @@ export class SetUploadsService implements OnDestroy {
     clearTimeout(this.timer);
     this.subscriptions.unsubscribe();
     this.handles.forEach((h) => void h.then((handle) => handle.remove()).catch(() => undefined));
+  }
+
+  private noteDeleted(videoId: string) {
+    this.deleted.update((ids) => new Set([...ids, videoId]));
   }
 
   private userId(): string | undefined {
@@ -564,6 +632,8 @@ export class SetUploadsService implements OnDestroy {
         return;
       }
     }
+    this.noteDeleted(videoId);
+    if (this.userId() === userId) this.cache.forgetVideo(videoId);
     const stored = await this.change(userId, (all) => ({
       ...all,
       deletions: all.deletions.filter((d) => d.videoId !== videoId),
@@ -589,18 +659,24 @@ export class SetUploadsService implements OnDestroy {
 
   /** The API has the whole video: stored first, and only then is the clip deleted */
   private async arrived(userId: string, upload: SetUpload) {
-    if (!(await this.move(userId, upload, { stage: 'uploaded' }))) {
+    const clip = this.clips.forSet(upload.setId);
+    const video: UploadedVideo | undefined = clip?.file === upload.file ? asUploaded(upload.videoId, clip) : undefined;
+    if (!(await this.move(userId, upload, { stage: 'uploaded', ...(video ? { video } : {}) }))) {
       this.later(upload.setId, RETRY_MS);
       return;
     }
     this.settle(upload.setId);
+    if (video) this.arrivals.next(video);
     await this.removeClip(upload);
     await this.phone.forget(upload.setId).catch(() => undefined);
   }
 
   /** A clip filmed since then is another file, and stays */
-  private async removeClip({ setId, file }: SetUpload) {
-    if (this.clips.forSet(setId)?.file === file) await this.clips.remove(setId);
+  private async removeClip({ setId, file, videoId }: SetUpload) {
+    if (this.clips.forSet(setId)?.file !== file) return;
+    // The last time its file is here
+    await this.stills.keepBeforeDeletion(videoId, file);
+    await this.clips.removeUploaded(setId, file);
   }
 
   /** Whether a request for the set or deletion may go out now; notes that it does */
@@ -681,6 +757,7 @@ export class SetUploadsService implements OnDestroy {
       this.settle(setId);
       if (stage === 'uploading') await this.phone.cancel(setId).catch(() => undefined);
     }
+    await this.stills.remove(dropped.map((u) => u.videoId), userId);
     // For the deletions
     if (dropped.length) void this.wake();
   }
@@ -735,9 +812,22 @@ export class SetUploadsService implements OnDestroy {
   }
 }
 
-/** The lists without these uploads; what the API may have of them is to be deleted there */
-function without({ uploads, deletions }: Uploads, gone: (upload: SetUpload) => boolean): Uploads {
-  const unwanted = uploads.filter((u) => gone(u) && u.announced && u.stage !== 'uploaded');
+/** The clip as the API lists it once it is uploaded */
+export const asUploaded = (id: string, { exerciseName, weight, reps, recordedAt }: SetClip): UploadedVideo => ({
+  id,
+  exerciseName: exerciseName ?? null,
+  weight: weight ?? null,
+  reps: reps ?? null,
+  recordedAt,
+});
+
+/**
+ * The lists without these uploads; what the API may have of them is to be
+ * deleted there. An uploaded video only when it's `replaced`: else its set is
+ * gone, and the API deletes the video with it
+ */
+function without({ uploads, deletions }: Uploads, gone: (upload: SetUpload) => boolean, replaced = false): Uploads {
+  const unwanted = uploads.filter((u) => gone(u) && (u.stage === 'uploaded' ? replaced : u.announced));
   return {
     uploads: uploads.filter((u) => !gone(u)),
     deletions: [...deletions, ...unwanted.map(({ videoId, setId }) => ({ videoId, setId }))],

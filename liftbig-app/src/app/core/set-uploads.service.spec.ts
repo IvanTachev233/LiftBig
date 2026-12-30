@@ -3,15 +3,19 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, TestRequest, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
 import { ToastController } from '@ionic/angular';
+import { of } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { AuthService } from './auth.service';
 import { fakeToken } from './auth.testing';
 import { OUTBOX_PLATFORM, OutboxService } from './outbox.service';
 import { FakeOutboxPlatform } from './outbox.testing';
+import { ReadCacheService } from './read-cache.service';
 import { SetClipsService } from './set-clips.service';
 import { SET_RECORDER } from './set-recorder';
 import { FakeSetRecorder, recording } from './set-recorder.testing';
 import { SetUploadsService } from './set-uploads.service';
+import { VIDEO_STILLS } from './video-stills';
+import { FakeVideoStills } from './video-stills.testing';
 import { VIDEO_UPLOADER } from './video-uploader';
 import { FakeVideoUploader } from './video-uploader.testing';
 
@@ -27,6 +31,7 @@ describe('SetUploadsService', () => {
   let platform: FakeOutboxPlatform;
   let recorder: FakeSetRecorder;
   let phone: FakeVideoUploader;
+  let stills: FakeVideoStills;
   let http: HttpTestingController;
   let uploads: SetUploadsService;
   let clips: SetClipsService;
@@ -36,6 +41,7 @@ describe('SetUploadsService', () => {
     platform = new FakeOutboxPlatform();
     recorder = new FakeSetRecorder();
     phone = new FakeVideoUploader();
+    stills = new FakeVideoStills();
   });
 
   /** Starts the app as after a kill: only the phone's storage, files and uploads are left */
@@ -51,6 +57,7 @@ describe('SetUploadsService', () => {
         { provide: OUTBOX_PLATFORM, useValue: platform },
         { provide: SET_RECORDER, useValue: recorder },
         { provide: VIDEO_UPLOADER, useValue: phone },
+        { provide: VIDEO_STILLS, useValue: stills },
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -149,7 +156,9 @@ describe('SetUploadsService', () => {
   function arrive() {
     send();
     phoneIsDone();
-    has(confirmed());
+    const id = videoId();
+    has(confirmed(id));
+    return id;
   }
 
   function resume() {
@@ -300,17 +309,143 @@ describe('SetUploadsService', () => {
       nothingSent();
     }));
 
-    it('refuses another clip of a set whose video has been uploaded, and keeps it on the phone', scenario(() => {
-      arrive();
+    it('keeps the uploaded video while a newer one of its set is only on the phone', scenario(() => {
+      const id = arrive();
       film('s1', { file: 'again.mp4' });
-      expect(upload()).toContain('already');
-      expect(status()).toEqual({ state: 'uploaded' });
-      expect(recorder.files).toEqual(new Set(['again.mp4']));
+      expect(status()).toBeUndefined();
+      expect(uploads.uploadedOf('s1')?.videoId).toBe(id);
       // Deleting that clip says nothing about the video that was uploaded
       void clips.remove('s1');
       flushMicrotasks();
       nothingSent();
       expect(status()).toEqual({ state: 'uploaded' });
+    }));
+
+    it('replaces the uploaded video once the user uploads another one: deletes the old one first', scenario(() => {
+      const id = arrive();
+      film('s1', { file: 'again.mp4' });
+      expect(upload()).toBeNull();
+      expect(status()?.state).toBe('uploading');
+      const cache = TestBed.inject(ReadCacheService);
+      void cache.start();
+      flushMicrotasks();
+      const page = { videos: [{ id }, { id: 'other' }], nextCursor: null };
+      cache.read('videos', of(page)).subscribe();
+      const deletion = deleted(id);
+      http.expectNone((r) => r.method === 'POST');
+      expect(uploads.isDiscarded(id)).toBeTrue();
+      removes(deletion);
+      expect(cache.get<typeof page>('videos')!.videos).toEqual([{ id: 'other' }]);
+      // Still so once it is gone: a list from before may have it
+      expect(uploads.isDiscarded(id)).toBeTrue();
+      expect(uploads.uploadedIds()).toEqual([]);
+      takes(announced());
+      const next = videoId();
+      expect(next).not.toBe(id);
+      phoneIsDone();
+      has(confirmed(next));
+      expect(status()).toEqual({ state: 'uploaded' });
+      expect(uploads.uploadedOf('s1')?.videoId).toBe(next);
+      expect(recorder.files.size).toBe(0);
+    }));
+
+    it('tells a list from before that a video deleted from its set is gone', scenario(() => {
+      const id = arrive();
+      void uploads.forgetVideo(id);
+      flushMicrotasks();
+      expect(uploads.uploadedOf('s1')).toBeUndefined();
+      expect(uploads.isDiscarded(id)).toBeTrue();
+    }));
+
+    it('still deletes the old video before the new one after a kill while offline', scenario(() => {
+      const id = arrive();
+      film('s1', { file: 'again.mp4' });
+      platform.connected = false;
+      upload();
+      launch();
+      nothingSent();
+      platform.setConnected(true);
+      flushMicrotasks();
+      removes(deleted(id));
+      takes(announced());
+      expect(status()?.state).toBe('uploading');
+    }));
+  });
+
+  describe('which sets have a video', () => {
+    it('counts one on the phone and one uploaded, each set once, also after a kill', scenario(() => {
+      expect(uploads.hasVideo('s1')).toBeFalse();
+      expect(uploads.countForWorkout('w1')).toBe(0);
+      const id = arrive();
+      expect(clips.forSet('s1')).toBeUndefined();
+      expect(uploads.hasVideo('s1')).toBeTrue();
+      film('s2');
+      film('s9', {}, 'w9');
+      expect(uploads.countForWorkout('w1')).toBe(2);
+      film('s1', { file: 'again.mp4' });
+      expect(uploads.countForWorkout('w1')).toBe(2);
+      launch();
+      expect(uploads.countForWorkout('w1')).toBe(2);
+      expect(uploads.uploadedOf('s1')?.video).toEqual({
+        id,
+        exerciseName: 'Back Squat',
+        weight: 100,
+        reps: 5,
+        recordedAt: '2026-12-28T10:00:00.000Z',
+      });
+      launch('u2');
+      expect(uploads.countForWorkout('w1')).toBe(0);
+    }));
+
+    it('says when a video has arrived', scenario(() => {
+      const seen: string[] = [];
+      uploads.arrived$.subscribe((video) => seen.push(video.id));
+      expect(seen).toEqual([]);
+      const id = arrive();
+      expect(seen).toEqual([id]);
+    }));
+
+    it('forgets an uploaded video that is deleted at the API, and only that one', scenario(() => {
+      const id = arrive();
+      void uploads.forgetVideo('another');
+      flushMicrotasks();
+      expect(uploads.hasVideo('s1')).toBeTrue();
+      void uploads.forgetVideo(id);
+      flushMicrotasks();
+      expect(uploads.hasVideo('s1')).toBeFalse();
+      expect(status()).toBeUndefined();
+      nothingSent();
+    }));
+  });
+
+  describe('the still of a video', () => {
+    it('is made before the clip goes, and stays with the uploaded video', scenario(() => {
+      stills.make.and.callFake(async (id: string) => {
+        expect(recorder.files).toEqual(new Set(['s1.mp4']));
+        return stills.add(id);
+      });
+      const id = arrive();
+      expect(stills.make).toHaveBeenCalledOnceWith(id, { file: 's1.mp4' });
+      expect(recorder.files.size).toBe(0);
+      expect(stills.ids()).toEqual([id]);
+    }));
+
+    it("doesn't hold up the end of an upload for long", scenario(() => {
+      stills.make.and.returnValue(new Promise(() => undefined));
+      arrive();
+      expect(recorder.files.size).toBe(1);
+      tick(10_000);
+      expect(recorder.files.size).toBe(0);
+      expect(status()).toEqual({ state: 'uploaded' });
+    }));
+
+    it('goes when the video is replaced', scenario(() => {
+      const id = arrive();
+      film('s1', { file: 'again.mp4' });
+      upload();
+      expect(stills.ids()).toEqual([]);
+      removes(deleted(id));
+      takes(announced());
     }));
   });
 
@@ -765,7 +900,7 @@ describe('SetUploadsService', () => {
       { what: "the account can't upload", answer: [403], reason: /account/, retry: true },
       { what: 'the video is too large', answer: [413], reason: /large.*still on this phone/, retry: false },
       { what: 'the API refuses the details', answer: [400], reason: /couldn't take/, retry: true },
-      { what: 'the set already has another video', answer: [409, 'SET_HAS_VIDEO'], reason: /another video/, retry: false },
+      { what: 'the set already has another video', answer: [409, 'SET_HAS_VIDEO'], reason: /another video/, retry: true },
       { what: 'the API knows the id with another file', answer: [409, 'VIDEO_DIFFERS'], reason: /still on this phone/, retry: false },
     ] as { what: string; answer: [number, string?]; reason: RegExp; retry: boolean }[]) {
       it(`fails for good when ${what}, keeps the clip and deletes nothing`, scenario(() => {

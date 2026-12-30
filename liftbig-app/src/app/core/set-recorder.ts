@@ -21,14 +21,21 @@ export interface Recording {
   stoppedBy: 'user' | 'duration' | 'size' | 'interrupted';
 }
 
+/** A video chosen from the phone, copied into the same folder without its location */
+export type PickedVideo = Omit<Recording, 'stoppedBy'>;
+
 export type RecorderError = 'NO_CAMERA' | 'NO_SPACE' | 'FAILED';
 
-/** The native camera screen (SetRecorderPlugin.java); Android only */
+/** `UNREADABLE`: not a video this phone can read, or one that can't be stored as MP4 */
+export type PickError = 'TOO_LONG' | 'TOO_LARGE' | 'UNREADABLE' | 'NO_SPACE' | 'FAILED';
+
+/** The native camera screen and video picker (SetRecorderPlugin.java); Android only */
 interface SetRecorderPlugin {
   requestPermissions(options: {
     permissions: ('camera' | 'microphone')[];
   }): Promise<{ camera: PermissionState; microphone: PermissionState }>;
   record(limits: RecorderLimits): Promise<{ recording?: Recording }>;
+  pick(limits: RecorderLimits): Promise<{ video?: PickedVideo }>;
   clipPath(options: { file: string }): Promise<{ path: string }>;
   removeClip(options: { file: string }): Promise<void>;
   keepOnly(options: { files: string[] }): Promise<void>;
@@ -44,6 +51,12 @@ export interface SetRecorder {
    * closed without filming. Rejects with a RecorderError as `code`
    */
   record(limits: RecorderLimits): Promise<Recording | null>;
+  /**
+   * Opens the system's video picker, which needs no permission, and copies the
+   * chosen video; the original stays as it is. Null when closed without a
+   * choice. Rejects with a PickError as `code`
+   */
+  pick(limits: RecorderLimits): Promise<PickedVideo | null>;
   /** Address the app's own <video> can play the clip from; rejects when the file is gone */
   url(file: string): Promise<string>;
   remove(file: string): Promise<void>;
@@ -65,6 +78,7 @@ export const SET_RECORDER = new InjectionToken<SetRecorder>('SET_RECORDER', {
         return true;
       },
       record: async (limits) => (await plugin.record(limits)).recording ?? null,
+      pick: async (limits) => (await plugin.pick(limits)).video ?? null,
       url: async (file) => Capacitor.convertFileSrc((await plugin.clipPath({ file })).path),
       remove: (file) => plugin.removeClip({ file }),
       keepOnly: (files) => plugin.keepOnly({ files }),

@@ -11,7 +11,8 @@ export interface UploadedVideo {
   /** kg */
   weight: number | null;
   reps: number | null;
-  recordedAt: string;
+  /** Null only for one uploaded by an older version of this app, opened from its set */
+  recordedAt: string | null;
 }
 
 export interface VideoPage {
@@ -38,6 +39,10 @@ export class VideosService {
   /** Newest first; the first page without a cursor */
   list(cursor?: string): Observable<VideoPage> {
     return this.http.get<VideoPage>(this.apiUrl, { params: { limit: PAGE_SIZE, ...(cursor && { cursor }) } });
+  }
+
+  remove(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.apiUrl}/${id}`);
   }
 
   /** A new link each time */

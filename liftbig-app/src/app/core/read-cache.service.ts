@@ -3,10 +3,11 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, catchError, of, tap, throwError } from 'rxjs';
 import { AuthService } from './auth.service';
 import { OUTBOX_PLATFORM } from './outbox.service';
+import type { VideoPage } from './videos.service';
 import { Workout } from './workout.service';
 
-/** The workout list, the exercise list, or one opened workout */
-export type ReadCacheKey = 'workouts' | 'exercises' | `workout:${string}`;
+/** The workout list, the exercise list, the gallery's first page, or one opened workout */
+export type ReadCacheKey = 'workouts' | 'exercises' | 'videos' | `workout:${string}`;
 
 interface CachedAnswer {
   value: unknown;
@@ -29,8 +30,8 @@ const isOffline = (error: unknown) =>
   error instanceof HttpErrorResponse && [0, 502, 503, 504].includes(error.status);
 
 /**
- * The signed-in user's last answers to the reads that Today, the logger and
- * the exercise picker need, on the device. A read goes to the API first; only
+ * The signed-in user's last answers to the reads that Today, the logger, the
+ * exercise picker and the gallery need, on the device. A read goes to the API first; only
  * when it can't be reached does it give the stored answer. Answers are kept
  * per user for 30 days, and only once `start()` has loaded what's stored.
  */
@@ -98,6 +99,14 @@ export class ReadCacheService {
   /** A workout the API no longer has */
   forgetWorkout(id: string) {
     this.drop((w) => w.id === id);
+  }
+
+  /** An uploaded video the API no longer has */
+  forgetVideo(id: string) {
+    const page = this.get<VideoPage>('videos');
+    const userId = this.auth.currentUser()?.id;
+    if (!userId || !page?.videos.some((video) => video.id === id)) return;
+    this.put(userId, 'videos', { ...page, videos: page.videos.filter((video) => video.id !== id) });
   }
 
   /** Removes matching workouts from the signed-in user's list and opened workouts */

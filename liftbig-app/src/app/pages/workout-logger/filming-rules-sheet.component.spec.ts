@@ -59,6 +59,13 @@ describe('FilmingRulesSheetComponent', () => {
     expect(text).toContain("you'll be able to have barbell squats analysed");
   });
 
+  it('says to a user who can choose a video from the phone that the rules go for it too', () => {
+    expect(fixture.nativeElement.textContent).not.toContain('choose from your phone');
+    vision.set(true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('The same rules go for a video you choose from your phone');
+  });
+
   it('confirms with its button and cancels with the ✕', () => {
     (fixture.nativeElement.querySelector('ion-button.btn-primary') as HTMLElement).click();
     expect(modals.dismiss.calls.mostRecent().args[1]).toBe('confirm');

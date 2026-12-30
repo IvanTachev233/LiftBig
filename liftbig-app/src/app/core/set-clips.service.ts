@@ -4,7 +4,7 @@ import { AuthService } from './auth.service';
 import { newClientId } from './client-id';
 import { FeatureFlagsService } from './feature-flags.service';
 import { OUTBOX_PLATFORM } from './outbox.service';
-import { RecorderError, RecorderLimits, Recording, SET_RECORDER } from './set-recorder';
+import { PickError, PickedVideo, RecorderError, RecorderLimits, Recording, SET_RECORDER } from './set-recorder';
 
 /** Longest and largest clip Vision takes (spec § Recording and upload) */
 export const CLIP_LIMITS = { durationMs: 60_000, sizeBytes: 200 * 1024 * 1024 };
@@ -20,7 +20,7 @@ const RECORDER_LIMITS: RecorderLimits = {
 const ANALYSED_MIN_SIDE = 1080;
 
 /** Raise when the filming rules change, so they are shown again */
-const RULES_VERSION = '2026-12-29.4';
+const RULES_VERSION = '2026-12-29.5';
 // For a user with the analysis the sheet says more, so it's shown again once they get it
 const RULES_WITH_ANALYSIS = `${RULES_VERSION}+analysis`;
 
@@ -52,6 +52,8 @@ export type FilmedSet = Pick<SetClip, 'setId' | 'workoutId' | 'exerciseName' | '
 export interface DroppedVideos {
   userId: string;
   files?: string[];
+  /** The API's ids of those files' videos; not given when a file only went because its video is uploaded */
+  videoIds?: string[];
   sets?: (set: Pick<SetClip, 'setId' | 'workoutId'>) => boolean;
   /** The whole account is deleted, which deletes its uploaded videos too */
   account?: boolean;
@@ -86,13 +88,21 @@ const FAILURES: Record<RecorderError, string> = {
   FAILED: "Couldn't film the set. Try again.",
 };
 
+const PICK_FAILURES: Record<PickError, string> = {
+  TOO_LONG: 'That video is longer than 60 seconds. Choose a shorter one.',
+  TOO_LARGE: 'That video is larger than 200 MB. Choose a smaller one.',
+  UNREADABLE: "LiftBig can't use that video. Choose another one.",
+  NO_SPACE: FAILURES.NO_SPACE,
+  FAILED: "Couldn't copy the video. Try again.",
+};
+
 /** Whether the clip's size is known and below what can be analysed */
 const isTooSmall = ({ width, height }: Pick<SetClip, 'width' | 'height'>): boolean =>
   !!width && !!height && Math.min(width, height) < ANALYSED_MIN_SIDE;
 
 /**
- * Films sets and keeps which clip belongs to which set, per user, on the
- * device. The files are in the app's private storage; nothing is uploaded
+ * Films sets, or takes a video from the phone, and keeps which clip belongs to
+ * which set, per user, on the device. The files are in the app's private storage; nothing is uploaded
  * from here (SetUploadsService does that, when the user asks).
  */
 @Injectable({ providedIn: 'root' })
@@ -110,7 +120,8 @@ export class SetClipsService {
   /** Every deletion, so an upload stops with its video or set */
   readonly dropped$ = this.drops.asObservable();
 
-  private readonly mine = computed(() => {
+  /** The signed-in user's videos on this phone; empty until `start` has loaded them */
+  readonly mine = computed<readonly SetClip[]>(() => {
     const userId = this.auth.currentUser()?.id;
     return (userId && this.clips()[userId]) || [];
   });
@@ -128,11 +139,6 @@ export class SetClipsService {
 
   forSet(setId: string): SetClip | undefined {
     return this.mine().find((clip) => clip.setId === setId);
-  }
-
-  /** How many videos of the workout's sets are on this phone; 0 until `start` has loaded them */
-  countForWorkout(workoutId: string): number {
-    return this.mine().filter((clip) => clip.workoutId === workoutId).length;
   }
 
   /**
@@ -155,14 +161,39 @@ export class SetClipsService {
     }
     if (!recorded) return { status: 'cancelled' };
 
-    const { file, durationMs, sizeBytes, width, height, recordedAt, stoppedBy } = recorded;
+    const { file, durationMs, sizeBytes, stoppedBy } = recorded;
     const over =
       durationMs > CLIP_LIMITS.durationMs ? TOO_LONG : sizeBytes > CLIP_LIMITS.sizeBytes ? TOO_LARGE : undefined;
     if (over) {
       await this.deleteFiles([file]);
       return { status: 'refused', reason: over };
     }
+    return this.link(userId, target, recorded, STOP_NOTES[stoppedBy]);
+  }
 
+  /** Lets the user choose a video on the phone, and links a copy of it to the set as `film` does */
+  async pick(target: FilmedSet & { analysed?: boolean }): Promise<FilmOutcome> {
+    const userId = this.auth.currentUser()?.id;
+    if (!userId) return { status: 'cancelled' };
+    if (!(await this.load())) return { status: 'refused', reason: NOT_SAVED };
+    try {
+      const chosen = await this.recorder.pick({
+        maxDurationMs: CLIP_LIMITS.durationMs,
+        maxSizeBytes: CLIP_LIMITS.sizeBytes,
+      });
+      return chosen ? await this.link(userId, target, chosen) : { status: 'cancelled' };
+    } catch (error) {
+      const code = (error as { code?: PickError } | null)?.code;
+      return { status: 'refused', reason: (code && PICK_FAILURES[code]) || PICK_FAILURES.FAILED };
+    }
+  }
+
+  private async link(
+    userId: string,
+    target: FilmedSet & { analysed?: boolean },
+    { file, durationMs, sizeBytes, width, height, recordedAt }: PickedVideo,
+    stopNote?: string,
+  ): Promise<FilmOutcome> {
     const { setId, workoutId, exerciseName, weight, reps } = target;
     const clip: SetClip = {
       setId,
@@ -181,7 +212,7 @@ export class SetClipsService {
       return { status: 'refused', reason: NOT_SAVED };
     }
     const tooSmall = target.analysed && isTooSmall(clip);
-    const note = [STOP_NOTES[stoppedBy], tooSmall && TOO_SMALL].filter(Boolean).join(' ');
+    const note = [stopNote, tooSmall && TOO_SMALL].filter(Boolean).join(' ');
     return note ? { status: 'linked', note } : { status: 'linked' };
   }
 
@@ -201,9 +232,14 @@ export class SetClipsService {
     return stored && this.clips()[userId]?.some((c) => c.videoId === videoId) ? videoId : null;
   }
 
-  /** Deletes the set's video from the phone */
-  async remove(setId: string): Promise<void> {
-    await this.drop((clip) => clip.setId === setId);
+  /** Deletes the set's video from the phone; false when that couldn't be stored, so it's still there */
+  remove(setId: string): Promise<boolean> {
+    return this.drop((clip) => clip.setId === setId);
+  }
+
+  /** Deletes the phone's copy of a video that is uploaded; the video itself lives on */
+  async removeUploaded(setId: string, file: string): Promise<void> {
+    await this.drop((clip) => clip.setId === setId && clip.file === file, true);
   }
 
   /** Deletes the videos of sets the user removed; false when that couldn't be stored */
@@ -253,11 +289,11 @@ export class SetClipsService {
   }
 
   /** True once none of these clips is left */
-  private async drop(gone: (clip: SetClip) => boolean): Promise<boolean> {
+  private async drop(gone: (clip: SetClip) => boolean, uploaded = false): Promise<boolean> {
     const userId = this.auth.currentUser()?.id;
     if (!userId || !(await this.load())) return false;
     if (!this.clips()[userId]?.some(gone)) return true;
-    return this.change(userId, (clips) => clips.filter((clip) => !gone(clip)));
+    return this.change(userId, (clips) => clips.filter((clip) => !gone(clip)), uploaded);
   }
 
   /** True once the stored links are known; a failed read is tried again on the next call */
@@ -293,7 +329,7 @@ export class SetClipsService {
    * are no longer in it; false, with nothing changed, when it couldn't be
    * stored. Changes run one after another.
    */
-  private change(userId: string, edit: (clips: SetClip[]) => SetClip[]): Promise<boolean> {
+  private change(userId: string, edit: (clips: SetClip[]) => SetClip[], uploaded = false): Promise<boolean> {
     const change = this.changes.then(async () => {
       const before = this.clips()[userId] ?? [];
       const after = edit(before);
@@ -308,8 +344,10 @@ export class SetClipsService {
         return false;
       }
       this.clips.update((all) => ({ ...all, [userId]: after }));
-      const files = before.map((clip) => clip.file).filter((file) => !after.some((clip) => clip.file === file));
-      if (files.length) this.drops.next({ userId, files });
+      const gone = before.filter(({ file }) => !after.some((clip) => clip.file === file));
+      const files = gone.map((clip) => clip.file);
+      const videoIds = uploaded ? [] : gone.reduce<string[]>((ids, c) => (c.videoId ? [...ids, c.videoId] : ids), []);
+      if (files.length) this.drops.next({ userId, files, ...(videoIds.length ? { videoIds } : {}) });
       await this.deleteFiles(files);
       return true;
     });
@@ -329,6 +367,9 @@ export function known<T extends object>(values: T): Partial<T> {
   for (const key of Object.keys(all) as (keyof T)[]) if (all[key] === undefined) delete all[key];
   return all;
 }
+
+/** The clip's id wherever videos are listed; one from an older version has only its file until it is uploaded */
+export const videoIdOf = (clip: SetClip): string => clip.videoId ?? clip.file;
 
 /** "their video" or "their 2 videos", for a question about deleting sets that have them */
 export const theirVideos = (count: number) => (count === 1 ? 'their video' : `their ${count} videos`);
