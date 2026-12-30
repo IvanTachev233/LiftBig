@@ -72,6 +72,11 @@ export class WorkoutSet {
   @Column({ type: 'varchar', nullable: true })
   notes: string | null;
 
+  // Added with addSet: the user may delete it from a coach's or program's
+  // plan. No plan or cards save writes it.
+  @Column({ type: 'boolean', default: false })
+  addedByUser: boolean;
+
   // Set number inside its card.
   @Column()
   order: number;

@@ -23,6 +23,7 @@ import {
   saveCardsInPlace,
   setIdsOf,
   toWorkoutView,
+  withoutDeletedSets,
 } from './workout-cards';
 import {
   LiftRecordsService,
@@ -144,14 +145,15 @@ export class CoachWorkoutsService {
       let recorded: RecordedExercise[] = [];
       if (cards !== undefined) {
         const existing = await loadCards(manager, id);
-        assertOwnIds(existing, cards, 'planned');
+        const plan = await withoutDeletedSets(manager, existing, cards);
+        assertOwnIds(existing, plan, 'planned');
         await assertExercisesVisible(
           manager.getRepository(Exercise),
-          cards.map((card) => card.exerciseId),
+          plan.map((card) => card.exerciseId),
           coach.id,
         );
         recorded = await this.lifts.recordedExercises(manager, { id });
-        await saveCardsInPlace(manager, id, existing, cards, 'planned');
+        await saveCardsInPlace(manager, id, existing, plan, 'planned');
       }
       if (Object.keys(patch).length > 0) {
         await manager.update(Workout, { id }, patch);

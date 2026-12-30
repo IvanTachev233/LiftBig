@@ -119,6 +119,8 @@ describe('WorkoutsService', () => {
   let service: WorkoutsService;
   let exercises: Exercise[];
   let fake: FakeWorkoutDb;
+  let lifts: ReturnType<typeof liftRecordsStub>;
+  let videoDeletion: ReturnType<typeof videoDeletionStub>;
 
   const exerciseRepo = {
     find: jest.fn((opts: { where: Where | Where[] }) =>
@@ -178,13 +180,15 @@ describe('WorkoutsService', () => {
       exerciseRepo,
     );
 
+    lifts = liftRecordsStub();
+    videoDeletion = videoDeletionStub();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         WorkoutsService,
         { provide: getRepositoryToken(Workout), useValue: fake.workoutRepo },
         { provide: getRepositoryToken(Exercise), useValue: exerciseRepo },
-        { provide: LiftRecordsService, useValue: liftRecordsStub() },
-        { provide: VideoDeletionService, useValue: videoDeletionStub() },
+        { provide: LiftRecordsService, useValue: lifts },
+        { provide: VideoDeletionService, useValue: videoDeletion },
       ],
     }).compile();
 
@@ -1264,6 +1268,202 @@ describe('WorkoutsService', () => {
         ).rejects.toBeInstanceOf(ConflictException);
       }
       noWrites();
+    });
+  });
+
+  describe('addedByUser', () => {
+    it('is true on a set added with addSet, also in the workout view', async () => {
+      const set = await service.addSet(
+        'assigned-1',
+        'assigned-1-card-a',
+        { id: 'client-set-1', reps: 4 },
+        clientOfCoach1,
+      );
+      expect(set.addedByUser).toBe(true);
+      const view = await service.findOne('assigned-1', clientOfCoach1);
+      expect(
+        view.exercises[0].sets.map((s) => [s.id, !!s.addedByUser]),
+      ).toEqual([
+        ['assigned-1-set-a1', false],
+        ['client-set-1', true],
+      ]);
+    });
+
+    it("stays on a set kept by the user's own save, which can't write it", async () => {
+      fake.set('workout-1-set-a1')!.addedByUser = true;
+      await service.update(
+        'workout-1',
+        {
+          exercises: [
+            {
+              id: 'workout-1-card-a',
+              exerciseId: 'global-1',
+              order: 1,
+              sets: [{ id: 'workout-1-set-a1', reps: 3, weight: 110 }],
+            },
+          ],
+        },
+        coach1,
+      );
+      expect(fake.set('workout-1-set-a1')).toMatchObject({
+        reps: 3,
+        addedByUser: true,
+      });
+      for (const write of fake.writes) {
+        expect(write.values ?? {}).not.toHaveProperty('addedByUser');
+      }
+    });
+  });
+
+  describe('removeSet', () => {
+    const add = async (id: string, extra: { made?: boolean } = {}) => {
+      await service.addSet(
+        'assigned-1',
+        'assigned-1-card-b',
+        { id, reps: 4, weight: 30, ...extra },
+        clientOfCoach1,
+      );
+    };
+    const cardBOrders = () =>
+      fake.db.sets
+        .filter((set) => set.workoutExerciseId === 'assigned-1-card-b')
+        .map((set) => [set.id, set.order])
+        .sort((a, b) => Number(a[1]) - Number(b[1]));
+
+    beforeEach(async () => {
+      await add('added-1', { made: true });
+      await add('added-2');
+      fake.writes.length = 0;
+      fake.reads.length = 0;
+      jest.clearAllMocks();
+    });
+
+    it('deletes a set the user added, under the row lock, and refreshes the total', async () => {
+      // set-b1 (6 × 12.5) + the added set (4 × 30)
+      expect(fake.workout('assigned-1')?.totalWeightLifted).toBe(195);
+      await service.removeSet('assigned-1', 'added-1', clientOfCoach1);
+      expect(fake.set('added-1')).toBeUndefined();
+      expect(fake.workout('assigned-1')?.totalWeightLifted).toBe(75);
+      expect(fake.manager.transaction).toHaveBeenCalledTimes(1);
+      expectLockedFirst({ id: 'assigned-1', userId: 'client-1' });
+    });
+
+    it('numbers the sets after it without a gap', async () => {
+      await service.removeSet('assigned-1', 'added-1', clientOfCoach1);
+      expect(cardBOrders()).toEqual([
+        ['assigned-1-set-b1', 1],
+        ['assigned-1-set-b2', 2],
+        ['added-2', 3],
+      ]);
+      await add('added-3');
+      expect(fake.set('added-3')?.order).toBe(4);
+    });
+
+    it.each([
+      ['a coach', {}],
+      [
+        'a program',
+        { assignedById: null, programEnrollmentId: 'enrollment-1' },
+      ],
+    ])(
+      '403s on a set planned by %s and writes nothing',
+      async (_label, plan) => {
+        Object.assign(fake.workout('assigned-1')!, plan);
+        await expect(
+          service.removeSet('assigned-1', 'assigned-1-set-b2', clientOfCoach1),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        noWrites();
+        expect(videoDeletion.removeOfSets).not.toHaveBeenCalled();
+      },
+    );
+
+    it("deletes any set of a self-made workout, whose plan is the user's own", async () => {
+      await service.removeSet('workout-1', 'workout-1-set-b1', coach1);
+      expect(fake.set('workout-1-set-b1')).toBeUndefined();
+      expect(fake.set('workout-1-set-b2')?.order).toBe(1);
+    });
+
+    it("404s on another user's workout, their coach included, and writes nothing", async () => {
+      for (const other of [clientNoCoach, coach1]) {
+        await expect(
+          service.removeSet('assigned-1', 'added-1', other),
+        ).rejects.toBeInstanceOf(NotFoundException);
+      }
+      noWrites();
+    });
+
+    it('404s on a set of another workout, and on one already deleted', async () => {
+      await expect(
+        service.removeSet('assigned-1', 'other-1-set-a1', clientOfCoach1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      noWrites();
+      await service.removeSet('assigned-1', 'added-1', clientOfCoach1);
+      await expect(
+        service.removeSet('assigned-1', 'added-1', clientOfCoach1),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it.each([
+      ['WORKOUT_NOT_FOUND', 'workout', 'gone-1', 'added-1'],
+      ['SET_NOT_FOUND', 'set', 'assigned-1', 'gone-1'],
+    ])(
+      'names a missing one with the code %s, so the app knows the %s is gone',
+      async (code, _label, id, setId) => {
+        await expect(
+          service.removeSet(id, setId, clientOfCoach1),
+        ).rejects.toMatchObject({ response: { statusCode: 404, code } });
+      },
+    );
+
+    it.each([
+      WorkoutStatus.PLANNED,
+      WorkoutStatus.IN_PROGRESS,
+      WorkoutStatus.COMPLETED,
+    ])('leaves a %s workout in that status', async (status) => {
+      fake.workout('assigned-1')!.status = status;
+      await service.removeSet('assigned-1', 'added-1', clientOfCoach1);
+      expect(fake.set('added-1')).toBeUndefined();
+      expect(fake.workout('assigned-1')?.status).toBe(status);
+    });
+
+    it('reconciles the records noted before the set went, and answers with the pb sets left', async () => {
+      const recorded = [{ userId: 'client-1', exerciseId: 'coach1-ex' }];
+      lifts.recordedExercises.mockImplementationOnce(() => {
+        expect(fake.set('added-1')).toBeDefined();
+        return Promise.resolve(recorded as never[]);
+      });
+      lifts.reconcileWorkout.mockImplementationOnce(() => {
+        expect(fake.set('added-1')).toBeUndefined();
+        return Promise.resolve(0);
+      });
+      lifts.pbSetIds.mockResolvedValueOnce(new Set(['assigned-1-set-b1']));
+      await expect(
+        service.removeSet('assigned-1', 'added-1', clientOfCoach1),
+      ).resolves.toEqual({
+        workoutPb: { hasPb: true, pbSetIds: ['assigned-1-set-b1'] },
+      });
+      expect(lifts.reconcileWorkout).toHaveBeenCalledWith(
+        fake.manager,
+        'assigned-1',
+        recorded,
+      );
+    });
+
+    it("takes the set's video with it: the row before the set, the file after the transaction", async () => {
+      const video = { objectKey: 'k', sessionUrl: null };
+      videoDeletion.removeOfSets.mockImplementationOnce(() => {
+        expect(fake.set('added-1')).toBeDefined();
+        return Promise.resolve([video] as never[]);
+      });
+      videoDeletion.deleteFiles.mockImplementationOnce(async () => {
+        await fake.manager.transaction.mock.results[0].value;
+        expect(fake.set('added-1')).toBeUndefined();
+      });
+      await service.removeSet('assigned-1', 'added-1', clientOfCoach1);
+      expect(videoDeletion.removeOfSets).toHaveBeenCalledWith(fake.manager, [
+        'added-1',
+      ]);
+      expect(videoDeletion.deleteFiles).toHaveBeenCalledWith([video]);
     });
   });
 

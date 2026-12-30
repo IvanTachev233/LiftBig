@@ -457,6 +457,66 @@ describe('WorkoutLoggerPage, uploading a video', () => {
       });
     }
 
+    describe("when the user added it to a coach's workout", () => {
+      const removed = () => http.expectOne({ method: 'DELETE', url: `${workoutsUrl}/w1/sets/sq-s1` });
+      const press = async () => {
+        fixture.nativeElement.querySelector('ion-item-option[aria-label="Remove set 1"]').click();
+        await settle();
+      };
+
+      it('asks first, then goes on the phone and at the API', async () => {
+        await openFilmed({ assigned: true, logged: { addedByUser: true } });
+        await tapVideo('upload');
+        await announce();
+        const url = `${videosUrl}/${clip()!.videoId}`;
+        confirmSheet.confirm.and.resolveTo(false);
+        await press();
+        expect(confirmSheet.confirm.calls.mostRecent().args[0].title).toBe('Remove this set?');
+        expect(page().cards[0].sets.length).toBe(2);
+        expect(clip()).toBeDefined();
+
+        confirmSheet.confirm.and.resolveTo(true);
+        await press();
+        removed().flush({});
+        await settle();
+        expect(page().cards[0].sets.map((set) => set.id)).toEqual(['sq-s2']);
+        expect(clip()).toBeUndefined();
+        expect(phone.uploads.size).toBe(0);
+        http.expectOne({ method: 'DELETE', url }).flush(null, { status: 204, statusText: 'No Content' });
+      });
+
+      it('stays until the API has answered, and for good when it refuses', async () => {
+        await openFilmed({ assigned: true, logged: { addedByUser: true } });
+        await press();
+        expect(page().cards[0].sets.map((set) => set.id)).toEqual(['sq-s2']);
+        expect(clip()).toBeDefined();
+        removed().flush({ statusCode: 403 }, { status: 403, statusText: 'Forbidden' });
+        await settle();
+        page().toggleMade(page().cards[0].sets[0]);
+        http.expectOne({ method: 'PATCH', url: `${workoutsUrl}/w1/sets/sq-s2` }).flush({});
+        await settle();
+        expect(clip()).toBeDefined();
+        expect(recorder.files.size).toBe(1);
+      });
+
+      it("goes at the next change when it couldn't be deleted together with its set", async () => {
+        await openFilmed({ assigned: true, logged: { addedByUser: true } });
+        const { storage } = TestBed.inject(OUTBOX_PLATFORM);
+        const { remove } = storage;
+        storage.remove = () => Promise.reject(new Error('blocked'));
+        await press();
+        removed().flush({});
+        await settle();
+        expect(clip()).toBeDefined();
+        storage.remove = remove;
+        page().toggleMade(page().cards[0].sets[0]);
+        http.expectOne({ method: 'PATCH', url: `${workoutsUrl}/w1/sets/sq-s2` }).flush({});
+        await settle();
+        expect(clip()).toBeUndefined();
+        expect(recorder.files.size).toBe(0);
+      });
+    });
+
     it("goes at the next change when it couldn't be deleted together with its set", async () => {
       await openFilmed();
       const { storage } = TestBed.inject(OUTBOX_PLATFORM);

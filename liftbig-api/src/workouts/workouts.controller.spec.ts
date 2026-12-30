@@ -210,6 +210,9 @@ describe('WorkoutsController set routes (HTTP)', () => {
   const workoutsService = {
     addSet: jest.fn(() => Promise.resolve({ id: SET })),
     updateSetResult: jest.fn(() => Promise.resolve({ id: SET })),
+    removeSet: jest.fn(() =>
+      Promise.resolve({ workoutPb: { hasPb: false, pbSetIds: [] } }),
+    ),
     update: jest.fn(() => Promise.resolve({ id: WORKOUT })),
     remove: jest.fn(() => Promise.resolve()),
   };
@@ -343,6 +346,37 @@ describe('WorkoutsController set routes (HTTP)', () => {
         .patch(`/workouts/${WORKOUT}/sets/nope`)
         .send({ made: true })
         .expect(400);
+    });
+  });
+
+  describe('DELETE /workouts/:id/sets/:setId', () => {
+    const url = `/workouts/${WORKOUT}/sets/${SET}`;
+
+    it('200s and forwards the set and caller', async () => {
+      await request(app.getHttpServer())
+        .delete(url)
+        .expect(200)
+        .expect({ workoutPb: { hasPb: false, pbSetIds: [] } });
+      expect(workoutsService.removeSet).toHaveBeenCalledWith(
+        WORKOUT,
+        SET,
+        caller,
+      );
+      expect(workoutsService.remove).not.toHaveBeenCalled();
+    });
+
+    it('passes the service 403 for a planned set and 404 through', async () => {
+      workoutsService.removeSet.mockRejectedValueOnce(new ForbiddenException());
+      await request(app.getHttpServer()).delete(url).expect(403);
+      workoutsService.removeSet.mockRejectedValueOnce(new NotFoundException());
+      await request(app.getHttpServer()).delete(url).expect(404);
+    });
+
+    it('400s a non-uuid set id', async () => {
+      await request(app.getHttpServer())
+        .delete(`/workouts/${WORKOUT}/sets/nope`)
+        .expect(400);
+      expect(workoutsService.removeSet).not.toHaveBeenCalled();
     });
   });
 
