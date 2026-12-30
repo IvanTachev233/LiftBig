@@ -30,6 +30,11 @@ export const CANNOT_PLAY = "This video can't be played. Film the set again, or d
     </ion-content>
   `,
   styles: `
+    app-video-player {
+      box-sizing: border-box;
+      padding-bottom: var(--ion-safe-area-bottom, 0px);
+    }
+
     .set-video-failed {
       margin: 24px 20px;
       font-size: 15px;
