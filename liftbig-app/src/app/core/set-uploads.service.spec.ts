@@ -14,6 +14,8 @@ import { SetClipsService } from './set-clips.service';
 import { SET_RECORDER } from './set-recorder';
 import { FakeSetRecorder, recording } from './set-recorder.testing';
 import { SetUploadsService } from './set-uploads.service';
+import { VIDEO_COPIES } from './video-copies';
+import { FakeVideoCopies } from './video-copies.testing';
 import { VIDEO_STILLS } from './video-stills';
 import { FakeVideoStills } from './video-stills.testing';
 import { VIDEO_UPLOADER } from './video-uploader';
@@ -32,6 +34,7 @@ describe('SetUploadsService', () => {
   let recorder: FakeSetRecorder;
   let phone: FakeVideoUploader;
   let stills: FakeVideoStills;
+  let copies: FakeVideoCopies;
   let http: HttpTestingController;
   let uploads: SetUploadsService;
   let clips: SetClipsService;
@@ -42,6 +45,7 @@ describe('SetUploadsService', () => {
     recorder = new FakeSetRecorder();
     phone = new FakeVideoUploader();
     stills = new FakeVideoStills();
+    copies = new FakeVideoCopies();
   });
 
   /** Starts the app as after a kill: only the phone's storage, files and uploads are left */
@@ -58,6 +62,7 @@ describe('SetUploadsService', () => {
         { provide: SET_RECORDER, useValue: recorder },
         { provide: VIDEO_UPLOADER, useValue: phone },
         { provide: VIDEO_STILLS, useValue: stills },
+        { provide: VIDEO_COPIES, useValue: copies },
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -176,6 +181,50 @@ describe('SetUploadsService', () => {
     state: 'failed' as const,
     reason: jasmine.stringMatching(reason) as never,
     retry,
+  });
+
+  describe("the phone's copy of an uploaded video", () => {
+    it('takes over the clip, so the player need not load it', scenario(() => {
+      copies.keep.and.callFake(async () => {
+        expect(recorder.files).toEqual(new Set(['s1.mp4']));
+      });
+      const id = arrive();
+      expect(copies.keep).toHaveBeenCalledOnceWith(id, 's1.mp4');
+      expect(clips.forSet('s1')).toBeUndefined();
+      expect(status()).toEqual({ state: 'uploaded' });
+    }));
+
+    it('is not made of a video deleted meanwhile', scenario(() => {
+      // The still takes a while, and the user deletes the video from the gallery
+      let made!: (url: string) => void;
+      stills.make.and.returnValue(new Promise((resolve) => (made = resolve)));
+      const id = arrive();
+      expect(copies.keep).not.toHaveBeenCalled();
+      void clips.remove('s1');
+      flushMicrotasks();
+      made('http://localhost/stills/x.jpg');
+      flushMicrotasks();
+      expect(copies.keep).not.toHaveBeenCalled();
+      expect(copies.kept.has(id)).toBeFalse();
+    }));
+
+    it('goes again when the video is deleted while it is made', scenario(() => {
+      let moved!: () => void;
+      copies.keep.and.returnValue(new Promise((resolve) => (moved = resolve)));
+      const id = arrive();
+      void clips.remove('s1');
+      flushMicrotasks();
+      moved();
+      flushMicrotasks();
+      expect(copies.remove).toHaveBeenCalledOnceWith(id);
+    }));
+
+    it('is done without when there is no room', scenario(() => {
+      copies.keep.and.rejectWith(new Error('No room'));
+      arrive();
+      expect(recorder.files.size).toBe(0);
+      expect(status()).toEqual({ state: 'uploaded' });
+    }));
   });
 
   describe('the three states', () => {
@@ -449,6 +498,70 @@ describe('SetUploadsService', () => {
     }));
   });
 
+  describe('the removal of a set from a locked workout', () => {
+    const removal = () => http.expectOne({ method: 'DELETE', url: resultUrl });
+    const removeSet = () => {
+      void outbox.enqueue({ method: 'DELETE', path: '/workouts/w1/sets/s1', workoutId: 'w1', label: 'Leg day' });
+      flushMicrotasks();
+    };
+    const isKept = () => {
+      nothingSent();
+      expect(clips.forSet('s1')).toBeDefined();
+      expect(recorder.files.size).toBe(1);
+    };
+
+    it('takes its uploaded video along: the API deletes that itself', scenario(() => {
+      arrive();
+      removeSet();
+      expect(uploads.uploadedOf('s1')).toBeDefined();
+      removal().flush({});
+      flushMicrotasks();
+      expect(uploads.uploadedOf('s1')).toBeUndefined();
+      nothingSent();
+    }));
+
+    for (const code of ['SET_NOT_FOUND', 'WORKOUT_NOT_FOUND']) {
+      it(`deletes its uploaded video at the API when the set had gone another way (${code})`, scenario(() => {
+        const id = arrive();
+        removeSet();
+        refuses(removal(), 404, code);
+        expect(uploads.uploadedOf('s1')).toBeUndefined();
+        expect(uploads.isDiscarded(id)).toBeTrue();
+        expect(stills.ids()).toEqual([]);
+        refuses(deleted(id), 404, 'VIDEO_NOT_FOUND');
+        nothingSent();
+      }));
+    }
+
+    for (const status of [403, 404]) {
+      it(`leaves its videos alone when it is refused (${status}): the set is still there`, scenario(() => {
+        const id = arrive();
+        film('s1', { file: 'again.mp4' });
+        removeSet();
+        refuses(removal(), status);
+        isKept();
+        expect(uploads.uploadedOf('s1')?.videoId).toBe(id);
+      }));
+    }
+
+    it('deletes the video on the phone only after the answer, also after a kill', scenario(() => {
+      film();
+      platform.setConnected(false);
+      removeSet();
+      refuses(removal(), 0);
+      isKept();
+      launch();
+      refuses(removal(), 0);
+      isKept();
+      platform.setConnected(true);
+      flushMicrotasks();
+      removal().flush({});
+      flushMicrotasks();
+      expect(clips.forSet('s1')).toBeUndefined();
+      expect(recorder.files.size).toBe(0);
+    }));
+  });
+
   describe('a set that is not on the server yet', () => {
     const save = () => {
       void outbox.enqueue({ method: 'PATCH', path: '/workouts/w1/sets/s1', body: { made: null }, workoutId: 'w1', label: 'Leg day' });
@@ -576,6 +689,16 @@ describe('SetUploadsService', () => {
     it('keeps its set when that later save had no sets in it', scenario(() => {
       refusedSave();
       saveWorkout({ name: 'Heavy day' });
+      refuses(announced(), 404, 'SET_NOT_FOUND');
+      nothingSent();
+      expect(status()?.state).toBe('uploading');
+    }));
+
+    it('keeps its set when only the removal of another set came through', scenario(() => {
+      refusedSave();
+      void outbox.enqueue({ method: 'DELETE', path: '/workouts/w1/sets/s2', workoutId: 'w1', label: 'Leg day' });
+      flushMicrotasks();
+      answer(http.expectOne({ method: 'DELETE', url: `${workoutUrl}/sets/s2` }));
       refuses(announced(), 404, 'SET_NOT_FOUND');
       nothingSent();
       expect(status()?.state).toBe('uploading');

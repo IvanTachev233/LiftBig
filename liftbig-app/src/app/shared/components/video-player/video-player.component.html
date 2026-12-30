@@ -5,7 +5,8 @@
     [muted]="muted()"
     playsinline
     disablepictureinpicture
-    [src]="url()"
+    [attr.src]="url()"
+    [poster]="still() ?? noStill"
     [attr.aria-label]="label()"
     (loadstart)="onLoadStart()"
     (loadedmetadata)="onLoaded()"
@@ -15,12 +16,13 @@
     (waiting)="busy.set(true)"
     (canplay)="busy.set(false)"
     (seeking)="busy.set(true)"
-    (seeked)="busy.set(false)"
+    (seeked)="onSeeked()"
     (timeupdate)="onTime()"
     (error)="onError()"
     (click)="toggle()"
   ></video>
-  @if (busy()) {
+  <canvas #cover aria-hidden="true" [hidden]="!covered()"></canvas>
+  @if (busy() || !url()) {
     <ion-spinner role="progressbar" aria-label="Loading video"></ion-spinner>
   }
 </div>

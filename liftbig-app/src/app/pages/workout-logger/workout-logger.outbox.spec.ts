@@ -286,6 +286,60 @@ describe('WorkoutLoggerPage on the outbox', () => {
     expect(TestBed.inject(WorkoutCopyService).get('w1')).toBeNull();
   }));
 
+  it('adds and removes a set of a coach workout offline: both wait, survive an app kill, and go out in order', fakeAsync(() => {
+    const planned = workout({ source: 'coach', assignedById: 'k1', assignedBy: { id: 'k1', name: 'Kim' } });
+    const removeButtons = () => Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('ion-item-option'));
+    boot();
+    open(planned);
+    platform.setConnected(false);
+    component.copyLastSet(component.cards[0]);
+    component.copyLastSet(component.cards[0]);
+    render();
+    failOffline(sent());
+    render();
+    const [, removed, kept] = component.cards[0].sets.map((s) => s.id);
+
+    // After a restart the phone's own copy still knows which sets are the user's
+    kill();
+    failOffline(sent());
+    openLogger();
+    queryParams.next({ id: 'w1' });
+    render();
+    expect(removeButtons().map((b) => b.getAttribute('aria-label'))).toEqual(['Remove set 2', 'Remove set 3']);
+    removeButtons()[0].click();
+    render();
+    expect(component.cards[0].sets.map((s) => s.id)).toEqual(['s1', kept]);
+    expect(stored().map((e: any) => [e.method, e.path, e.body?.id])).toEqual([
+      ['POST', '/workouts/w1/cards/c1/sets', removed],
+      ['POST', '/workouts/w1/cards/c1/sets', kept],
+      ['DELETE', `/workouts/w1/sets/${removed}`, undefined],
+    ]);
+    expect(saveState()).toBe('Offline · 3 changes on this phone');
+
+    platform.setConnected(true);
+    render();
+    for (const id of [removed, kept]) {
+      const post = sent();
+      expect([post.request.method, post.request.body.id]).toEqual(['POST', id]);
+      post.flush({ id });
+      render();
+    }
+    const removal = sent();
+    expect([removal.request.method, removal.request.url]).toEqual(['DELETE', `${api}/workouts/w1/sets/${removed}`]);
+    // Its first try had got through
+    removal.flush({ statusCode: 404, code: 'SET_NOT_FOUND' }, { status: 404, statusText: 'Not Found' });
+    render();
+    expect(saveState()).toBe('Saved');
+    expect(toastCreate).not.toHaveBeenCalled();
+    // What later reads without a connection show
+    const cached = TestBed.inject(ReadCacheService).get<Workout>('workout:w1')!;
+    expect(cached.exercises[0].sets.map((s) => [s.id, s.addedByUser])).toEqual([
+      ['s1', false],
+      [kept, true],
+    ]);
+    end();
+  }));
+
   describe('without a connection from the start', () => {
     const exercises: Exercise[] = [
       { id: 'ex1', name: 'Back Squat', isMaxTrackable: true },

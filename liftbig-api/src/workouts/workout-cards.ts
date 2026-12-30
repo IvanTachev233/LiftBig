@@ -73,8 +73,9 @@ export function setIdsOf(workouts: Workout[]): string[] {
   );
 }
 
-// Coach-assigned and program workouts: the user logs results, adds sets and
-// sets the status, but can't change the plan or delete the workout.
+// Coach-assigned and program workouts: the user logs results, adds sets,
+// deletes the added ones and sets the status, but can't change the plan or
+// delete the workout.
 export function isPlanLocked(
   workout: Pick<Workout, 'assignedById' | 'programEnrollmentId'>,
 ): boolean {
@@ -269,6 +270,50 @@ export function assertOwnIds(
   }
 }
 
+// The cards without the sets that no longer exist, and the sets after them
+// numbered down: the client can delete a set they added while the coach's
+// editor still has it. A set of another workout stays in, for assertOwnIds to
+// refuse.
+export async function withoutDeletedSets(
+  manager: EntityManager,
+  existing: WorkoutExercise[],
+  cards: CardInput[],
+): Promise<CardInput[]> {
+  const ownSetIds = new Set(
+    existing.flatMap((card) => card.sets.map((set) => set.id)),
+  );
+  const unknown = cards.flatMap((card) =>
+    card.sets.flatMap((set) =>
+      set.id && !ownSetIds.has(set.id) ? [set.id] : [],
+    ),
+  );
+  if (unknown.length === 0) return cards;
+
+  const elsewhere = await manager.find(WorkoutSet, {
+    where: { id: In(unknown) },
+  });
+  const deleted = new Set(unknown);
+  for (const set of elsewhere) deleted.delete(set.id);
+
+  return cards.map((card) => {
+    const sets = card.sets.map((set, i) => ({
+      ...set,
+      order: orderOf(set, i),
+    }));
+    const gaps = sets.filter((set) => set.id && deleted.has(set.id));
+    if (gaps.length === 0) return card;
+    return {
+      ...card,
+      sets: sets
+        .filter((set) => !gaps.includes(set))
+        .map((set) => ({
+          ...set,
+          order: set.order - gaps.filter((gap) => gap.order < set.order).length,
+        })),
+    };
+  });
+}
+
 // New card and set ids sent by the client must not be in use on any other
 // workout, anyone's.
 export async function assertNewIdsUnused(
@@ -299,6 +344,11 @@ export async function assertNewIdsUnused(
   if (cardsInUse > 0 || setsInUse > 0) {
     throw new ConflictException('A card or set id is already in use');
   }
+}
+
+// A set without an order takes its place in the list.
+function orderOf(set: SetInput, index: number): number {
+  return set.order ?? index + 1;
 }
 
 function definedResults(set: SetInput): Partial<WorkoutSet> {
@@ -363,7 +413,7 @@ export async function saveCardsInPlace(
         workoutExerciseId: cardIds[i],
         reps: set.reps,
         weight: set.weight ?? null,
-        order: set.order ?? j + 1,
+        order: orderOf(set, j),
       };
       if (mode === 'planned') planned.notes = set.notes ?? null;
       const results = mode === 'self' ? definedResults(set) : {};
@@ -400,6 +450,20 @@ export async function saveCardsInPlace(
     .filter((id) => !keptCardIds.has(id));
   if (removedCardIds.length > 0) {
     await manager.delete(WorkoutExercise, removedCardIds);
+  }
+}
+
+// Numbers the sets after a deleted one down, so set numbers stay without a
+// gap, as a save of the whole card leaves them.
+export async function closeOrderGap(
+  manager: EntityManager,
+  deleted: Pick<WorkoutSet, 'workoutExerciseId' | 'order'>,
+): Promise<void> {
+  const left = await manager.find(WorkoutSet, {
+    where: { workoutExerciseId: deleted.workoutExerciseId },
+  });
+  for (const set of left.filter((s) => s.order > deleted.order)) {
+    await manager.update(WorkoutSet, { id: set.id }, { order: set.order - 1 });
   }
 }
 

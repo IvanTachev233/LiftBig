@@ -1,4 +1,5 @@
 import {
+  HttpStatus,
   Injectable,
   NotFoundException,
   ConflictException,
@@ -35,6 +36,7 @@ import {
   assertExercisesVisible,
   assertNewIdsUnused,
   assertOwnIds,
+  closeOrderGap,
   isPlanLocked,
   loadCards,
   lockWorkout,
@@ -78,10 +80,29 @@ function canMoveToToday(
   );
 }
 
+// The code tells the app, which may send a deletion twice, that nothing is
+// left to delete, unlike a 404 of a gateway or of an API without the route.
+function alreadyGone(
+  code: 'WORKOUT_NOT_FOUND' | 'SET_NOT_FOUND',
+  message: string,
+): NotFoundException {
+  return new NotFoundException({
+    statusCode: HttpStatus.NOT_FOUND,
+    code,
+    message,
+  });
+}
+
+// The sets of a workout with a pb, in display order.
+export interface WorkoutPb {
+  hasPb: boolean;
+  pbSetIds: string[];
+}
+
 // A set returned by a set write, with the pb flags and start time of its
 // whole workout so the caller needs no reload.
 export type SetResultView = SetView & {
-  workoutPb: { hasPb: boolean; pbSetIds: string[] };
+  workoutPb: WorkoutPb;
   workoutStartedAt: Date | null;
 };
 
@@ -369,6 +390,7 @@ export class WorkoutsService {
         actualReps: dto.actualReps ?? null,
         actualWeight: dto.actualWeight ?? null,
         order: lastOrder + 1,
+        addedByUser: true,
       });
       const startedAt =
         dto.made !== undefined && dto.made !== null
@@ -421,6 +443,51 @@ export class WorkoutsService {
     });
   }
 
+  // Deletes one set with its video, in any status, which stays as it is. In a
+  // plan-locked workout only a set the user added; the plan is not theirs.
+  async removeSet(
+    id: string,
+    setId: string,
+    user: AuthUser,
+  ): Promise<{ workoutPb: WorkoutPb }> {
+    let removedVideos: RemovedVideo[] = [];
+    const workoutPb = await this.workoutRepo.manager.transaction(
+      async (manager) => {
+        const workout = await lockWorkout(manager, { id, userId: user.id });
+        if (!workout) {
+          throw alreadyGone(
+            'WORKOUT_NOT_FOUND',
+            `Workout with ID "${id}" not found`,
+          );
+        }
+        const set = await manager.findOne(WorkoutSet, {
+          where: { id: setId, workoutExercise: { workoutId: id } },
+        });
+        if (!set) {
+          throw alreadyGone(
+            'SET_NOT_FOUND',
+            `Set "${setId}" not found on workout`,
+          );
+        }
+        if (isPlanLocked(workout) && !set.addedByUser) {
+          throw new ForbiddenException(
+            'Only a set you added can be deleted from this workout',
+          );
+        }
+
+        const recorded = await this.lifts.recordedExercises(manager, { id });
+        removedVideos = await this.videoDeletion.removeOfSets(manager, [setId]);
+        await manager.delete(WorkoutSet, { id: setId });
+        await closeOrderGap(manager, set);
+        await refreshTotal(manager, id);
+        await this.lifts.reconcileWorkout(manager, id, recorded);
+        return this.workoutPb(manager, id);
+      },
+    );
+    await this.videoDeletion.deleteFiles(removedVideos);
+    return { workoutPb };
+  }
+
   private async toViews(workouts: Workout[]): Promise<Workout[]> {
     const manager = this.workoutRepo.manager;
     const [names, slots, pbs] = await Promise.all([
@@ -431,12 +498,10 @@ export class WorkoutsService {
     return workouts.map((workout) => toWorkoutView(workout, names, pbs, slots));
   }
 
-  private async setResultView(
+  private async workoutPb(
     manager: EntityManager,
     workoutId: string,
-    setId: string,
-    workoutStartedAt: Date | null,
-  ): Promise<SetResultView> {
+  ): Promise<WorkoutPb> {
     const cards = (await loadCards(manager, workoutId)).sort(
       (a, b) => a.order - b.order,
     );
@@ -444,15 +509,25 @@ export class WorkoutsService {
       [...card.sets].sort((a, b) => a.order - b.order).map((set) => set.id),
     );
     const pbs = await this.lifts.pbSetIds(manager, setIds);
+    return {
+      hasPb: pbs.size > 0,
+      pbSetIds: setIds.filter((sid) => pbs.has(sid)),
+    };
+  }
+
+  private async setResultView(
+    manager: EntityManager,
+    workoutId: string,
+    setId: string,
+    workoutStartedAt: Date | null,
+  ): Promise<SetResultView> {
+    const workoutPb = await this.workoutPb(manager, workoutId);
     const set = await manager.findOneOrFail(WorkoutSet, {
       where: { id: setId },
     });
     return Object.assign(set, {
-      pb: pbs.has(setId),
-      workoutPb: {
-        hasPb: pbs.size > 0,
-        pbSetIds: setIds.filter((sid) => pbs.has(sid)),
-      },
+      pb: workoutPb.pbSetIds.includes(setId),
+      workoutPb,
       workoutStartedAt,
     });
   }

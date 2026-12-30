@@ -26,6 +26,9 @@ export interface WorkoutSet {
   referenceExerciseId?: string | null;
   // A non-removed rep max entry was recorded from this set
   pb?: boolean;
+  // Added by the user, who may delete it from a coach's or program's plan;
+  // missing from older APIs
+  addedByUser?: boolean;
 }
 
 // One exercise card; the same exercise may appear on several cards

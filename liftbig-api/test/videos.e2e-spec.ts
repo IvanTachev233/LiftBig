@@ -664,6 +664,29 @@ describe('Set videos (e2e)', () => {
       expect(storage.files.has(gone.objectKey)).toBe(false);
     });
 
+    it("deletes the video of a set the user added to a coach's plan and removes", async () => {
+      const coach = await lifter('COACH');
+      const workout = await addWorkout(user.id, { assignedById: coach.id });
+      const answer = await send(
+        user,
+        'post',
+        `/workouts/${workout.id}/cards/${workout.cardId}/sets`,
+        { reps: 5, weight: 100 },
+      ).expect(201);
+      const added = (answer.body as { id: string }).id;
+      const kept = await uploaded(user, { setId: workout.first.id });
+      const gone = await uploaded(user, { setId: added });
+
+      const sets = `/workouts/${workout.id}/sets`;
+      await send(user, 'delete', `${sets}/${workout.first.id}`).expect(403);
+      await send(user, 'delete', `${sets}/${added}`).expect(200);
+
+      expect(await videos().countBy({ id: kept.id })).toBe(1);
+      expect(storage.files.has(kept.objectKey)).toBe(true);
+      expect(await videos().countBy({ id: gone.id })).toBe(0);
+      expect(storage.files.has(gone.objectKey)).toBe(false);
+    });
+
     it("deletes a removed card's videos", async () => {
       const workout = await addWorkout(user.id);
       const { id, objectKey } = await uploaded(user, {

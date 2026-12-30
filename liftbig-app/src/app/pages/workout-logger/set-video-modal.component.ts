@@ -25,7 +25,7 @@ export const CANNOT_PLAY = "This video can't be played. Film the set again, or d
       @if (failed()) {
         <p class="set-video-failed" role="alert">{{ cannotPlay }}</p>
       } @else {
-        <app-video-player [url]="url" [label]="title" (failed)="failed.set(true)" />
+        <app-video-player [url]="url" [still]="still" [label]="title" (failed)="failed.set(true)" />
       }
     </ion-content>
   `,
@@ -50,6 +50,8 @@ export class SetVideoModalComponent {
   // Not signal inputs: Ionic assigns componentProps, which would overwrite them
   @Input({ required: true }) title!: string;
   @Input({ required: true }) url!: string;
+  /** Address of a still image, to show until the video has loaded */
+  @Input() still?: string;
   protected readonly failed = signal(false);
   protected readonly cannotPlay = CANNOT_PLAY;
 

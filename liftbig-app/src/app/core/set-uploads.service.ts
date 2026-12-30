@@ -7,6 +7,7 @@ import { AuthService } from './auth.service';
 import { OUTBOX_PLATFORM, OutboxEntry, OutboxService } from './outbox.service';
 import { ReadCacheService } from './read-cache.service';
 import { DroppedVideos, SetClip, SetClipsService, known } from './set-clips.service';
+import { VIDEO_COPIES } from './video-copies';
 import { VideoStillsService } from './video-stills.service';
 import { PhoneUpload, StartError, VIDEO_UPLOADER } from './video-uploader';
 import type { UploadedVideo } from './videos.service';
@@ -111,6 +112,7 @@ export class SetUploadsService implements OnDestroy {
   private platform = inject(OUTBOX_PLATFORM);
   private phone = inject(VIDEO_UPLOADER);
   private stills = inject(VideoStillsService);
+  private copies = inject(VIDEO_COPIES);
   private cache = inject(ReadCacheService);
 
   private uploads = signal<Record<string, Uploads>>({});
@@ -130,6 +132,8 @@ export class SetUploadsService implements OnDestroy {
   private hurried = new Set<string>();
   // Workouts with a change the API refused in this run: the logger still shows it, and may send it again
   private refusedSaves = new Set<string>();
+  // Sets whose removal the API has answered, until their videos are gone from the phone
+  private removedSets = new Set<string>();
   private running: Promise<void> | null = null;
   private again = false;
   private tidied = false;
@@ -299,12 +303,18 @@ export class SetUploadsService implements OnDestroy {
     this.subscriptions.add(fromEvent(document, 'visibilitychange').subscribe(() => !document.hidden && changed()));
     this.subscriptions.add(
       this.outbox.completed$.subscribe((result) => {
-        const { workoutId } = result.entry;
+        const { workoutId, userId } = result.entry;
+        const setId = removedSet(result.entry);
+        if (setId && result.outcome === 'saved' && userId === this.userId()) {
+          this.removedSets.add(setId);
+          // It went another way, which can have left its video at the API
+          if (result.alreadyGone) void this.deleteUploadedOf(userId, setId);
+        }
         // After a 404 the workout or the set is gone, so sending it again wouldn't help
         if (workoutId && result.outcome === 'dropped' && result.status !== 404) this.refusedSaves.add(workoutId);
         if (workoutId && result.outcome === 'saved' && savesSets(result.entry)) this.refusedSaves.delete(workoutId);
         this.hurry(workoutId);
-        void this.wake();
+        void this.deleteOfRemoved().then(() => this.wake());
       }),
     );
     this.platform
@@ -323,6 +333,24 @@ export class SetUploadsService implements OnDestroy {
       }),
     );
     this.handles.forEach((h) => h.catch(() => undefined));
+  }
+
+  /**
+   * The videos of a set removed from a locked workout go only now that the API
+   * has answered: had it refused, the set and its videos would have stayed.
+   * Tried again after the next change if it fails.
+   */
+  private async deleteOfRemoved() {
+    const ids = [...this.removedSets];
+    if (ids.length && (await this.clips.removeSets(ids))) ids.forEach((id) => this.removedSets.delete(id));
+  }
+
+  /** Has the set's uploaded video deleted at the API too */
+  private async deleteUploadedOf(userId: string, setId: string) {
+    const uploaded = this.uploadedOf(setId);
+    if (!uploaded) return;
+    await this.change(userId, (all) => without(all, (u) => u.videoId === uploaded.videoId, true), true);
+    await this.stills.remove([uploaded.videoId], userId);
   }
 
   /** Something changed, e.g. the network is back: what was put off is tried now */
@@ -673,9 +701,16 @@ export class SetUploadsService implements OnDestroy {
 
   /** A clip filmed since then is another file, and stays */
   private async removeClip({ setId, file, videoId }: SetUpload) {
+    // The user may delete the video at any time in between
+    const gone = () => this.clips.forSet(setId)?.file !== file || this.isDiscarded(videoId);
     if (this.clips.forSet(setId)?.file !== file) return;
     // The last time its file is here
     await this.stills.keepBeforeDeletion(videoId, file);
+    // For the player; without it the video is loaded when it's watched
+    if (this.copies.available && !gone()) {
+      await this.copies.keep(videoId, file).catch(() => undefined);
+      if (gone()) await this.copies.remove(videoId).catch(() => undefined);
+    }
     await this.clips.removeUploaded(setId, file);
   }
 
@@ -835,8 +870,12 @@ function without({ uploads, deletions }: Uploads, gone: (upload: SetUpload) => b
 }
 
 /** Whether the write had sets in it: a workout's other changes don't bring a refused one to the API */
-const savesSets = ({ path, body }: OutboxEntry) =>
-  path.includes('/sets') || !!(body as { exercises?: unknown } | undefined)?.exercises;
+const savesSets = ({ method, path, body }: OutboxEntry) =>
+  (method !== 'DELETE' && path.includes('/sets')) || !!(body as { exercises?: unknown } | undefined)?.exercises;
+
+/** The set that the write removes from its workout, if that is what it does */
+const removedSet = ({ method, path }: OutboxEntry) =>
+  method === 'DELETE' ? path.match(/^\/workouts\/[^/]+\/sets\/([^/]+)$/)?.[1] : undefined;
 
 /** The API's status and code; 0 without an answer */
 function answerOf(error: unknown): { status: number; code?: string } {

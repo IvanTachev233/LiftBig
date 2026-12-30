@@ -416,6 +416,58 @@ describe('OutboxService', () => {
     expect(toastCreate).toHaveBeenCalledWith(jasmine.objectContaining({ color: 'danger' }));
   }));
 
+  it('counts a DELETE answered with 404 as saved, without a toast: an earlier try had got through', fakeAsync(() => {
+    launch();
+    void outbox.enqueue(write(1, { method: 'DELETE', path: '/workouts/w1/sets/s1', body: undefined }));
+    settle();
+    // The API deletes it, but the answer is lost
+    offline(sent());
+    tick(30_000);
+    const again = sent();
+    expect([again.request.method, again.request.url]).toEqual(['DELETE', `${api}/workouts/w1/sets/s1`]);
+    again.flush({ statusCode: 404, code: 'SET_NOT_FOUND' }, { status: 404, statusText: 'Not Found' });
+    settle();
+    expect(platform.stored('userA')).toEqual([]);
+    expect(results.map((r) => (r.outcome === 'saved' ? r.response : r.status))).toEqual([null]);
+    expect(toastCreate).not.toHaveBeenCalled();
+  }));
+
+  it('says of a DELETE whether its target was already gone', fakeAsync(() => {
+    launch();
+    for (const n of [1, 2]) void outbox.enqueue(write(n, { method: 'DELETE', path: `/workouts/w1/sets/s${n}`, body: undefined }));
+    settle();
+    sent().flush({});
+    settle();
+    sent().flush({ statusCode: 404, code: 'WORKOUT_NOT_FOUND' }, { status: 404, statusText: 'Not Found' });
+    settle();
+    expect(results.map((r) => [r.outcome, 'alreadyGone' in r])).toEqual([['saved', false], ['saved', true]]);
+  }));
+
+  for (const { what, method, body } of [
+    { what: "a DELETE without the API's code, e.g. from an API without the route", method: 'DELETE', body: { statusCode: 404, message: 'Cannot DELETE' } },
+    { what: 'another write, whatever its code', method: 'PATCH', body: { statusCode: 404, code: 'SET_NOT_FOUND' } },
+  ] as const) {
+    it(`drops ${what}, answered with 404, and says so`, fakeAsync(() => {
+      launch();
+      void outbox.enqueue(write(1, { method, path: '/workouts/w1/sets/s1', body: undefined }));
+      settle();
+      sent().flush(body, { status: 404, statusText: 'Not Found' });
+      settle();
+      expect(results.map((r) => r.outcome)).toEqual(['dropped']);
+      expect(toastCreate).toHaveBeenCalledTimes(1);
+    }));
+  }
+
+  it('drops a DELETE the API refuses, and says so', fakeAsync(() => {
+    launch();
+    void outbox.enqueue(write(1, { method: 'DELETE', path: '/workouts/w1/sets/s1', body: undefined }));
+    settle();
+    answer(sent(), 403);
+    settle();
+    expect(results.map((r) => r.outcome)).toEqual(['dropped']);
+    expect(toastCreate).toHaveBeenCalledTimes(1);
+  }));
+
   it('keeps every entry when a 401 ends the session, and sends them once the same user signs in again', fakeAsync(() => {
     launch();
     void outbox.enqueue(write(1));
