@@ -65,6 +65,12 @@ public class RecordSetActivity extends AppCompatActivity {
 
     private static final String TAG = "RecordSet";
 
+    // Alone: CameraX may choose any quality on a list, so 1080p would only be a wish there
+    private static final QualitySelector FULL_HD = QualitySelector.from(Quality.FHD);
+
+    /** At 1080p, without the sound. Phones choose about 20 Mbit/s by themselves; at 4 the analysis missed a rep */
+    private static final int FULL_HD_BIT_RATE = 6_000_000;
+
     /** What came of the screen: a recording, an error, or neither when it was closed without filming */
     static final class Outcome {
 
@@ -200,13 +206,11 @@ public class RecordSetActivity extends AppCompatActivity {
         // The phone's own recording profiles first; some leave out 1080p though the encoder can do it
         int profiles = Recorder.VIDEO_CAPABILITIES_SOURCE_CAMCORDER_PROFILE;
         int codecs = Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES;
-        // Alone: CameraX may choose any quality on a list, so 1080p would only be a wish there
-        QualitySelector fullHd = QualitySelector.from(Quality.FHD);
         Camera camera = null;
         if (canRecord1080p(info, profiles)) {
-            camera = bind(provider, back, profiles, fullHd);
+            camera = bind(provider, back, profiles, FULL_HD);
         } else if (canRecord1080p(info, codecs)) {
-            camera = bind(provider, back, codecs, fullHd);
+            camera = bind(provider, back, codecs, FULL_HD);
         }
         if (camera == null) {
             QualitySelector below = QualitySelector.fromOrderedList(
@@ -250,11 +254,10 @@ public class RecordSetActivity extends AppCompatActivity {
             )
             .build();
         preview.setSurfaceProvider(previewView.getSurfaceProvider());
-        Recorder recorder = new Recorder.Builder()
-            .setVideoCapabilitiesSource(source)
-            .setQualitySelector(quality)
-            .build();
-        videoCapture = new VideoCapture.Builder<>(recorder).setTargetRotation(rotation()).build();
+        Recorder.Builder recorder = new Recorder.Builder().setVideoCapabilitiesSource(source).setQualitySelector(quality);
+        // Below 1080p phones choose less by themselves, and this could make the video larger
+        if (quality == FULL_HD) recorder.setTargetVideoEncodingBitRate(FULL_HD_BIT_RATE);
+        videoCapture = new VideoCapture.Builder<>(recorder.build()).setTargetRotation(rotation()).build();
         try {
             provider.unbindAll();
             return provider.bindToLifecycle(this, back, preview, videoCapture);
