@@ -459,6 +459,22 @@ describe('VideoPlayerComponent', () => {
         expect(pictures().hidden).toBeTrue();
       });
 
+      it('goes 5 frames in one jump where the video was never played', async () => {
+        await open();
+        await givePictures();
+        drag(122);
+        await until(() => !pictures().hidden, 'a picture shows');
+        await until(() => pictures().hidden && !video().seeking, 'the video took over');
+        let jumps = 0;
+        video().addEventListener('seeking', () => jumps++);
+        button('Forward 5 frames').click();
+        await until(() => time().startsWith('0:01.40'), '5 frames forward');
+        expect(jumps).toBe(1);
+        button('Back 5 frames').click();
+        await until(() => time().startsWith('0:01.20'), '5 frames back');
+        expect(jumps).toBe(2);
+      }, 20_000);
+
       it('steps and plays from where the drag was, however soon', async () => {
         await open();
         await givePictures();
