@@ -1,8 +1,11 @@
 /** Every picture has its own shade of grey, from dark to light */
 export const greyOf = (index: number, count: number) => Math.round(20 + (200 * index) / count);
 
-/** Address of a file as VideoPictures.java writes it, with a small picture for each of these times in seconds */
-export async function pictureFile(times: readonly number[], cut = 0): Promise<string> {
+/**
+ * Address of a file as VideoPictures.java writes it, with a small picture for
+ * each of these times in seconds, and the times of frames without one
+ */
+export async function pictureFile(times: readonly number[], cut = 0, without: readonly number[] = []): Promise<string> {
   const canvas = new OffscreenCanvas(36, 64);
   const context = canvas.getContext('2d')!;
   const jpegs: Blob[] = [];
@@ -18,6 +21,8 @@ export async function pictureFile(times: readonly number[], cut = 0): Promise<st
     index.setUint32(8 * i + 4, jpegs[i].size);
   });
   index.setUint32(8 * times.length, times.length);
-  const file = new Blob([...jpegs, index]);
+  const others = new DataView(new ArrayBuffer(4 * without.length));
+  without.forEach((time, i) => others.setInt32(4 * i, Math.round(time * 1e6)));
+  const file = new Blob([...jpegs, others, index]);
   return URL.createObjectURL(file.slice(cut));
 }

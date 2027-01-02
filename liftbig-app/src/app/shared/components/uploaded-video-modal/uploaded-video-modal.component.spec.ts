@@ -67,6 +67,9 @@ describe('UploadedVideoModalComponent', () => {
     fixture.detectChanges();
   };
 
+  /** A day in the year of the video, as dates of another year also show theirs */
+  const inTheSameYear = () => jasmine.clock().install().mockDate(new Date(2026, 11, 29, 12, 0));
+
   const settle = async () => {
     await new Promise((resolve) => setTimeout(resolve));
     fixture.detectChanges();
@@ -105,7 +108,10 @@ describe('UploadedVideoModalComponent', () => {
     TestBed.inject(AuthService).setSession(fakeToken('CLIENT', { id: 'u1' }));
   });
 
+  afterEach(() => jasmine.clock().uninstall());
+
   it('asks for a link when it opens and plays it, with the details under the picture', () => {
+    inTheSameYear();
     open();
     expect(videos.playback).toHaveBeenCalledOnceWith('v1');
     expect(spinner()!.getAttribute('aria-label')).toBe('Loading video');
@@ -120,6 +126,7 @@ describe('UploadedVideoModalComponent', () => {
   });
 
   it('shows when the video was filmed if it has no exercise, weight or reps', () => {
+    inTheSameYear();
     open({ ...VIDEO, exerciseName: null, weight: null, reps: null });
     expect(el().querySelector('h1')!.textContent).toContain('Filmed Sun 27 Dec, 18:42');
     expect(el().textContent).not.toContain('null');

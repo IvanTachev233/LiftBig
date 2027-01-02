@@ -8,13 +8,17 @@ describe('VideoFrames', () => {
   let shown: number[];
   let times: number[];
 
-  const open = async (file: { url: string; frames: number[] }) => {
+  const open = async (file: { url: string; frames: number[] }, listed: number[] = []) => {
     times = file.frames;
     shown = [];
     video = document.createElement('video');
     video.muted = true;
     document.body.append(video);
-    frames = new VideoFrames(video, (time) => shown.push(time));
+    frames = new VideoFrames(
+      video,
+      (time) => shown.push(time),
+      () => listed,
+    );
     video.src = file.url;
     await new Promise((resolve) => video.addEventListener('loadeddata', resolve, { once: true }));
   };
@@ -54,6 +58,45 @@ describe('VideoFrames', () => {
     await frames.moveTo(times[17] + 0.01);
     // Over the two missing ones, and back
     expect(await steps(5, 5, -5, -5, -5)).toEqual([22, 27, 22, 17, 12]);
+  });
+
+  it('goes over 5 frames it never showed in one jump when it knows when they begin', async () => {
+    for (const file of [UNEVEN, FAST]) {
+      await open(file, file.frames);
+      const from = times.length - 9;
+      await frames.moveTo(times[from] + 0.01);
+      for (const [count, to] of [
+        [5, from + 5],
+        [-5, from],
+        [-5, from - 5],
+        [1, from - 4],
+      ]) {
+        shown.length = 0;
+        await frames.step(count);
+        expect(shown.length).withContext(`frames shown from a step of ${count}`).toBe(1);
+        expect(current()).toBe(to);
+      }
+      frames.close();
+      video.remove();
+    }
+  }, 20_000);
+
+  it('stays at either end when it knows when the frames begin', async () => {
+    await open(UNEVEN, UNEVEN.frames);
+    const last = times.length - 1;
+    await frames.moveTo(times[last - 2] + 0.01);
+    expect(await steps(5, 5, 1, -1)).toEqual([last, last, last, last - 1]);
+    await frames.moveTo(times[2] + 0.01);
+    expect(await steps(-5, -1, 1)).toEqual([0, 0, 1]);
+  });
+
+  it("looks for the frames itself when the list isn't of this video", async () => {
+    await open(
+      UNEVEN,
+      UNEVEN.frames.map((time) => time + 0.01),
+    );
+    await frames.moveTo(times[17] + 0.01);
+    expect(await steps(5, -5)).toEqual([22, 17]);
   });
 
   it('goes as far as it can when fewer than 5 are left', async () => {

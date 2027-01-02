@@ -155,10 +155,11 @@ describe('VideoPlayerComponent', () => {
       fixture.nativeElement.style.width = '320px';
       document.body.append(fixture.nativeElement);
       show(UNEVEN.url);
-      await until(() => video().readyState >= 2, 'the video loads');
+      // Until the player has heard that it loaded, it would still start it after the pause
+      await until(() => video().readyState >= 2 && !button('Forward 1 frame').disabled, 'the video loads');
       video().pause();
       video().currentTime = 0;
-      await until(() => !video().seeking && time().startsWith('0:00.00'), 'it is at its start');
+      await until(() => !video().seeking && !!button('Play') && time().startsWith('0:00.00'), 'it is at its start');
     };
     const drag = (to: number) => {
       timeline().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
@@ -458,6 +459,22 @@ describe('VideoPlayerComponent', () => {
         await until(() => Math.abs(video().currentTime - 1.22) < 0.01, 'the video is there');
         expect(pictures().hidden).toBeTrue();
       });
+
+      it('goes 5 frames in one jump where the video was never played', async () => {
+        await open();
+        await givePictures();
+        drag(122);
+        await until(() => !pictures().hidden, 'a picture shows');
+        await until(() => pictures().hidden && !video().seeking, 'the video took over');
+        let jumps = 0;
+        video().addEventListener('seeking', () => jumps++);
+        button('Forward 5 frames').click();
+        await until(() => time().startsWith('0:01.40'), '5 frames forward');
+        expect(jumps).toBe(1);
+        button('Back 5 frames').click();
+        await until(() => time().startsWith('0:01.20'), '5 frames back');
+        expect(jumps).toBe(2);
+      }, 20_000);
 
       it('steps and plays from where the drag was, however soon', async () => {
         await open();

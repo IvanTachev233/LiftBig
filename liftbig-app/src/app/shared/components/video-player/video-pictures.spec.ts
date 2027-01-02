@@ -31,6 +31,19 @@ describe('VideoPictures', () => {
     expect(await frameAt(pictures, 99)).toBe(frames[frames.length - 1]);
   });
 
+  it('knows when every frame begins, also of those without a picture', async () => {
+    const even = frames.filter((_, index) => index % 2 === 0);
+    const odd = frames.filter((_, index) => index % 2 === 1);
+    const pictures = await VideoPictures.open(await pictureFile(even, 0, odd));
+    expect(pictures.frames.length).toBe(frames.length);
+    pictures.frames.forEach((time, index) => expect(time).toBeCloseTo(frames[index], 5));
+  });
+
+  it('leaves out frames from before the video starts', async () => {
+    const pictures = await VideoPictures.open(await pictureFile([0, 0.1], 0, [-0.05, 0.05]));
+    expect(pictures.frames).toEqual([0, 0.05, 0.1]);
+  });
+
   it('refuses a file that is not whole or has no pictures', async () => {
     for (const url of [
       await pictureFile(frames, 10),
