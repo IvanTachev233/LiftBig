@@ -41,8 +41,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * Goes through a video once with the phone's own decoder and writes a small
  * JPEG of every frame to one file, for video-pictures.ts: the JPEGs one after
- * another, then for each its time in microseconds and its length, then how
- * many there are. All numbers have 32 bits, the highest first.
+ * another, then the times of the frames that got none, then for each JPEG its
+ * time and its length, then how many there are. Times are in microseconds. All
+ * numbers have 32 bits, the highest first.
  */
 final class VideoPictures {
 
@@ -151,6 +152,8 @@ final class VideoPictures {
                 pack.add(lastUs, screen);
                 int now = (int) Math.min(99, (lastUs * 100) / durationUs);
                 if (now > told) making.percent(told = now);
+            } else if (info.size > 0) {
+                pack.leaveOut(info.presentationTimeUs);
             }
             if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return;
         }
@@ -191,6 +194,7 @@ final class VideoPictures {
         private final ArrayDeque<Future<byte[]>> making = new ArrayDeque<>();
         private final List<Integer> times = new ArrayList<>();
         private final List<Integer> lengths = new ArrayList<>();
+        private final List<Integer> leftOut = new ArrayList<>();
         private long size;
 
         Pack(File out, int width, int height) throws IOException {
@@ -224,6 +228,11 @@ final class VideoPictures {
             );
         }
 
+        /** A frame without a picture, which the player still steps to */
+        void leaveOut(long timeUs) {
+            leftOut.add((int) timeUs);
+        }
+
         private void write() throws IOException, InterruptedException {
             try {
                 byte[] jpeg = making.remove().get();
@@ -238,6 +247,7 @@ final class VideoPictures {
         void finish(VideoCopies.Making asked) throws IOException, InterruptedException {
             while (!making.isEmpty()) write();
             if (lengths.isEmpty()) throw new IOException("No picture in the video");
+            for (int timeUs : leftOut) file.writeInt(timeUs);
             for (int i = 0; i < lengths.size(); i++) {
                 file.writeInt(times.get(i));
                 file.writeInt(lengths.get(i));

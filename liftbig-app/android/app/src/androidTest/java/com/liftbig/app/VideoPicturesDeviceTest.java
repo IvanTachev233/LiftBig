@@ -107,6 +107,20 @@ public class VideoPicturesDeviceTest {
     }
 
     @Test
+    public void tellsWhenTheFramesWithoutAPictureBegin() throws IOException {
+        // 60 frames a second, of which every other one gets a picture
+        sample("large.mp4");
+        VideoPictures.make(video, out, making);
+        ByteBuffer pack = pack();
+        int count = pack.getInt(pack.capacity() - 4);
+        int index = pack.capacity() - 4 - 8 * count;
+        int start = 0;
+        for (int i = 0; i < count; i++) start += pack.getInt(index + 8 * i + 4);
+        assertEquals(4 * 30, index - start);
+        for (int i = 0; i < 30; i++) assertEquals((2 * i + 1) * 1e6 / 60, pack.getInt(start + 4 * i), 1000);
+    }
+
+    @Test
     public void readsWhatOtherAppsMake() throws IOException {
         for (String name : new String[] { "vp9.mp4", "opus.mp4", "trimmed.mp4" }) {
             sample(name);

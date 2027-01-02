@@ -57,7 +57,7 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
   readonly url = input.required<string | null>();
   /** Address of a still image, to show until the video has loaded */
   readonly still = input<string>();
-  /** To show while the user drags; without them the video itself follows as well as it can */
+  /** To show while the user drags, and to step over frames that weren't shown yet; without them the video does both as well as it can */
   readonly pictures = input<VideoPictures | null>(null);
   /** Accessible name */
   readonly label = input.required<string>();
@@ -121,7 +121,11 @@ export class VideoPlayerComponent implements OnChanges, AfterViewInit, OnDestroy
   ngAfterViewInit() {
     // Outside Angular's zone: this runs with every frame that plays
     this.zone.runOutsideAngular(() => {
-      this.frames = new VideoFrames(this.player().nativeElement, (time) => this.onFrame(time));
+      this.frames = new VideoFrames(
+        this.player().nativeElement,
+        (time) => this.onFrame(time),
+        () => this.pictures()?.frames ?? [],
+      );
     });
   }
 

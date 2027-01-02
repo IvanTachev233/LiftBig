@@ -13,8 +13,9 @@ const SHORT_WAIT_MS = 50;
  * Moves a video frame by frame. The web has no command for that, so it jumps
  * to a time and asks which frame is on screen. Frames can be unevenly far
  * apart, so it only counts two as neighbours once it knows that nothing is
- * between them. Frames seen while playing or on the way are remembered: over
- * those, five frames take one jump.
+ * between them. With a list of when all frames begin, every step takes one
+ * jump. Without it, frames seen while playing or on the way are remembered:
+ * over those, five frames take one jump, and elsewhere it looks for each.
  */
 export class VideoFrames {
   /** When the frame on screen begins */
@@ -36,10 +37,14 @@ export class VideoFrames {
   private landing: { time: number; exact: boolean; framed: boolean; seeked: boolean; timer?: ReturnType<typeof setTimeout>; land: () => void } | null = null;
   private callback = 0;
 
-  /** `onFrame` gets when the frame on screen begins, each time another one shows */
+  /**
+   * `onFrame` gets when the frame on screen begins, each time another one shows.
+   * `times` gives when all frames begin, in order, or nothing while that isn't known
+   */
   constructor(
     private video: HTMLVideoElement,
     private onFrame: (time: number) => void,
+    private times: () => readonly number[] = () => [],
   ) {
     this.listen();
     video.addEventListener('seeked', this.onSeeked);
@@ -107,6 +112,8 @@ export class VideoFrames {
   }
 
   private async walk(count: number) {
+    const listed = this.listed(count);
+    if (listed !== null) return void (await this.jump(listed));
     const round = this.round;
     const direction = Math.sign(count);
     for (let left = Math.abs(count); left > 0; ) {
@@ -123,9 +130,27 @@ export class VideoFrames {
     }
   }
 
+  /** A time at which the frame this many further is on screen; null when the list doesn't have the one shown now */
+  private listed(count: number): number | null {
+    const times = this.times();
+    const from = this.listedAt(times);
+    if (from === null) return null;
+    const to = Math.max(0, Math.min(from + count, times.length - 1));
+    if (to === from) return this.video.currentTime;
+    // Into the frame, as its own beginning may be rounded into the one before
+    const end = times[to + 1] ?? this.video.duration;
+    return times[to] + Math.min(Math.max(0, end - times[to]), USUAL_GAP_S) / 2;
+  }
+
+  /** Where the frame on screen is in the list */
+  private listedAt(times: readonly number[]): number | null {
+    const index = indexIn(times, this.shown);
+    return Math.abs(times[index] - this.shown) < SAME_S ? index : null;
+  }
+
   /** How far the frames next to this one are known, up to `most`, and the last of them */
   private known(direction: number, most: number): { count: number; time: number } {
-    let index = this.indexOf(this.shown);
+    let index = indexIn(this.seen, this.shown);
     let count = 0;
     while (this.sure && count < most) {
       const distance = Math.abs(this.seen[index + direction] - this.seen[index]);
@@ -216,11 +241,20 @@ export class VideoFrames {
     if (!landing) return;
     landing.seeked = true;
     // The frame may have been shown before this event
-    const into = landing.time - this.shown;
-    if (this.sure && into > -SAME_S && into < this.gap) return landing.land();
+    if (this.shows(landing.time)) return landing.land();
     clearTimeout(landing.timer);
     landing.timer = setTimeout(landing.land, landing.framed && !landing.exact ? SHORT_WAIT_MS : FRAME_WAIT_MS);
   };
+
+  /** Whether the frame on screen is known to be the one at this time */
+  private shows(time: number): boolean {
+    const into = time - this.shown;
+    if (into <= -SAME_S) return false;
+    const times = this.times();
+    const index = this.listedAt(times);
+    if (index !== null) return !(time >= times[index + 1]);
+    return this.sure && into < this.gap;
+  }
 
   private listen() {
     this.callback = this.video.requestVideoFrameCallback((_now, { mediaTime }) => {
@@ -235,7 +269,7 @@ export class VideoFrames {
   }
 
   private remember(time: number) {
-    const index = this.indexOf(time);
+    const index = indexIn(this.seen, time);
     if (Math.abs(this.seen[index] - time) < SAME_S) return;
     const at = this.seen[index] < time ? index + 1 : index;
     this.seen.splice(at, 0, time);
@@ -243,16 +277,16 @@ export class VideoFrames {
       if (other !== undefined) this.gap = Math.min(this.gap, Math.abs(other - time));
     }
   }
+}
 
-  /** The seen frame nearest to this time */
-  private indexOf(time: number): number {
-    let low = 0;
-    let high = this.seen.length - 1;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (this.seen[middle] < time - SAME_S) low = middle + 1;
-      else high = middle;
-    }
-    return Math.max(low, 0);
+/** The first frame that begins at this time or later, or the last one */
+function indexIn(times: readonly number[], time: number): number {
+  let low = 0;
+  let high = times.length - 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (times[middle] < time - SAME_S) low = middle + 1;
+    else high = middle;
   }
+  return Math.max(low, 0);
 }
