@@ -155,10 +155,11 @@ describe('VideoPlayerComponent', () => {
       fixture.nativeElement.style.width = '320px';
       document.body.append(fixture.nativeElement);
       show(UNEVEN.url);
-      await until(() => video().readyState >= 2, 'the video loads');
+      // Until the player has heard that it loaded, it would still start it after the pause
+      await until(() => video().readyState >= 2 && !button('Forward 1 frame').disabled, 'the video loads');
       video().pause();
       video().currentTime = 0;
-      await until(() => !video().seeking && time().startsWith('0:00.00'), 'it is at its start');
+      await until(() => !video().seeking && !!button('Play') && time().startsWith('0:00.00'), 'it is at its start');
     };
     const drag = (to: number) => {
       timeline().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
